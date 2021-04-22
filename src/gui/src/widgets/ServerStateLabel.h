@@ -20,6 +20,7 @@
 #define SERVERSTATELABEL_H
 
 #include <QLabel>
+#include <QStringList>
 
 namespace synergy_widgets
 {
@@ -31,7 +32,7 @@ public:
    void updateServerState(const QString& line);
 
 private:
-   unsigned int m_clientsCounter = 0;
+   QStringList m_clients;
 
    void updateState();
 };
