@@ -1,4 +1,4 @@
-name: Bug Report
+name: Bug report
 description: If you find a bug in Synergy, please let us know so we can fix it.
 labels: ["bug", "triage"]
 body:
@@ -23,7 +23,7 @@ body:
       description: This will help us understand the context of your issue.
       options:
         - Customer
-        - Contributor
+        - Code contributor
         - Community user
       default: 0
     validations:
@@ -40,6 +40,19 @@ body:
         Leave this blank if you do not have a support ticket or if you're not a customer.
     validations:
       required: false
+
+  - type: dropdown
+    id: product
+    attributes:
+      label: Product name
+      description: Which Synergy product are you using?
+      options:
+        - Synergy 1
+        - Synergy 2
+        - Synergy 3
+      default: 0
+    validations:
+      required: true
 
   - type: input
     id: version
@@ -104,19 +117,6 @@ body:
         1. Start Synergy
         2. Click 'Configure Server'
         3. Click 'Apply'
-    validations:
-      required: true
-
-  - type: dropdown
-    id: product
-    attributes:
-      label: Product name
-      description: Which Synergy product are you using?
-      options:
-        - Synergy 1
-        - Synergy 2
-        - Synergy 3
-      default: 0
     validations:
       required: true
 
