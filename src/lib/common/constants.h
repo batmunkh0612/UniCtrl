@@ -30,3 +30,9 @@ const auto kVersionGitSha = GIT_SHA_SHORT;
 #else
 const auto kVersionGitSha = "";
 #endif
+
+#ifndef NDEBUG
+const auto kDebugBuild = true;
+#else
+const auto kDebugBuild = false;
+#endif
