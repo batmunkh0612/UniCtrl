@@ -10,7 +10,6 @@ class FingerprintDatabaseTests : public QObject
 {
   Q_OBJECT
 private slots:
-  void parseDBLine();
   void readFile();
   void writeFile();
   void clear();
