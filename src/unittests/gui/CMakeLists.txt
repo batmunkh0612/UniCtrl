@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: 2025 Deskflow Developers
 # SPDX-License-Identifier: MIT
 
+add_subdirectory(core)
+
 create_test(
   NAME DotEnvTests
   DEPENDS gui
