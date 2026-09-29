@@ -13,7 +13,6 @@
 #include "base/Log.h"
 #include "common/Constants.h"
 #include "common/Settings.h"
-#include "deskflow/App.h"
 #include "deskflow/IScreen.h"
 #include "deskflow/OptionTypes.h"
 #include "platform/EiClipboard.h"
@@ -118,12 +117,13 @@ EiScreen::~EiScreen()
 
   // keep the old teardown order: the key state and portal objects point back at this screen
   m_keyState.reset();
-  m_clipboard.reset();
 #ifdef HAVE_LIBPORTAL_SHORTCUTS
   m_portalGlobalShortcuts.reset();
 #endif
   m_portalInputCapture.reset();
+  // stops the glib thread that serves selection transfers from m_clipboard
   m_portalRemoteDesktop.reset();
+  m_clipboard.reset();
 }
 
 void EiScreen::eiLogEvent(ei_log_priority priority, const char *message) const
@@ -201,7 +201,7 @@ bool EiScreen::getClipboard(ClipboardID id, IClipboard *clipboard) const
     if (!sourceClipboard) {
       return false;
     }
-    return IClipboard::copy(clipboard, sourceClipboard);
+    return sourceClipboard->copyTo(clipboard);
   }
 
   // Otherwise use our own clipboard
@@ -209,11 +209,12 @@ bool EiScreen::getClipboard(ClipboardID id, IClipboard *clipboard) const
     return false;
   }
 
-  return IClipboard::copy(clipboard, m_clipboard.get());
+  return m_clipboard->copyTo(clipboard);
 }
 
 void EiScreen::getShape(int32_t &x, int32_t &y, int32_t &w, int32_t &h) const
 {
+  std::scoped_lock lock{m_shapeMutex};
   x = m_x;
   y = m_y;
   w = m_w;
@@ -228,8 +229,6 @@ void EiScreen::getCursorPos(int32_t &x, int32_t &y) const
 
 void EiScreen::reconfigure(uint32_t activeSides)
 {
-  const static auto sidesText = sidesMaskToString(activeSides);
-  LOG_DEBUG("active sides: %s (0x%02x)", sidesText.c_str(), activeSides);
   m_activeSides = activeSides;
 }
 
@@ -329,6 +328,7 @@ bool EiScreen::isAnyMouseButtonDown(uint32_t &buttonID) const
 
 void EiScreen::getCursorCenter(int32_t &x, int32_t &y) const
 {
+  std::scoped_lock lock{m_shapeMutex};
   x = m_x + m_w / 2;
   y = m_y + m_h / 2;
 }
@@ -480,7 +480,7 @@ void EiScreen::enter()
     // while the cursor sits here with no relayed activity.
     fakeMouseMove(m_cursorX, m_cursorY);
   } else if (m_isPrimary) {
-    LOG_DEBUG("releasing input capture at x=%i y=%i", m_cursorX, m_cursorY);
+    LOG_DEBUG("releasing input capture at x=%i y=%i", m_cursorX.load(), m_cursorY.load());
     m_portalInputCapture->release(m_cursorX, m_cursorY);
     // no more button events once capture is released, so drop any held state
     updateButtons();
@@ -509,11 +509,11 @@ bool EiScreen::setClipboard(ClipboardID id, const IClipboard *clipboard)
 
   // If using portal input capture, set clipboard there
   if (m_portalInputCapture) {
-    IClipboard *targetClipboard = m_portalInputCapture->getClipboard(id);
+    EiClipboard *targetClipboard = m_portalInputCapture->getClipboard(id);
     if (!targetClipboard) {
       return false;
     }
-    return IClipboard::copy(targetClipboard, clipboard);
+    return targetClipboard->copyFrom(clipboard);
   }
 
   // Otherwise use our own clipboard
@@ -521,7 +521,7 @@ bool EiScreen::setClipboard(ClipboardID id, const IClipboard *clipboard)
     return false;
   }
 
-  bool ok = IClipboard::copy(m_clipboard.get(), clipboard);
+  bool ok = m_clipboard->copyFrom(clipboard);
 
   if (ok && m_portalRemoteDesktop && id == kClipboardClipboard) {
     m_portalRemoteDesktop->claimClipboard();
@@ -569,7 +569,7 @@ void EiScreen::setOptions(const OptionsList &options)
       if (it == options.end())
         break;
       m_maximumClipboardSize = *it;
-      LOG_DEBUG("ei screen received clipboard size limit: %zu KB", m_maximumClipboardSize);
+      LOG_DEBUG("ei screen received clipboard size limit: %zu KB", m_maximumClipboardSize.load());
     }
   }
 }
@@ -617,14 +617,17 @@ void EiScreen::updateShape()
     m_cursorY = newY + newH / 2;
     m_isShapeInitialized = true;
   } else if (changed) {
-    m_cursorX = std::clamp(m_cursorX, static_cast<int32_t>(newX), static_cast<int32_t>(newX + newW - 1));
-    m_cursorY = std::clamp(m_cursorY, static_cast<int32_t>(newY), static_cast<int32_t>(newY + newH - 1));
+    m_cursorX = std::clamp(m_cursorX.load(), static_cast<int32_t>(newX), static_cast<int32_t>(newX + newW - 1));
+    m_cursorY = std::clamp(m_cursorY.load(), static_cast<int32_t>(newY), static_cast<int32_t>(newY + newH - 1));
   }
 
-  m_x = newX;
-  m_y = newY;
-  m_w = newW;
-  m_h = newH;
+  {
+    std::scoped_lock lock{m_shapeMutex};
+    m_x = newX;
+    m_y = newY;
+    m_w = newW;
+    m_h = newH;
+  }
 
   if (changed) {
     sendEvent(EventTypes::ScreenShapeChanged, nullptr);
@@ -924,7 +927,7 @@ void EiScreen::onMotionEvent(ei_event *event)
   }
 
   if (m_isOnScreen) {
-    LOG_DEBUG("event: motion on primary x=%i y=%i", m_cursorX, m_cursorY);
+    LOG_DEBUG("event: motion on primary x=%i y=%i", m_cursorX.load(), m_cursorY.load());
     sendEvent(EventTypes::PrimaryScreenMotionOnPrimary, MotionInfo::alloc(m_cursorX, m_cursorY));
     if (m_portalInputCapture->isActive()) {
       m_portalInputCapture->release();

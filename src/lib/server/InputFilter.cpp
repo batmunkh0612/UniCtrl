@@ -31,14 +31,6 @@ void InputFilter::Condition::disablePrimary(PrimaryClient *)
   // do nothing
 }
 
-InputFilter::KeystrokeCondition::KeystrokeCondition(IEventQueue *events, IPlatformScreen::KeyInfo *info)
-    : m_key(info->m_key),
-      m_mask(info->m_mask),
-      m_events(events)
-{
-  delete info;
-}
-
 InputFilter::KeystrokeCondition::KeystrokeCondition(IEventQueue *events, KeyID key, KeyModifierMask mask)
     : m_key(key),
       m_mask(mask),
@@ -57,9 +49,9 @@ KeyModifierMask InputFilter::KeystrokeCondition::getMask() const
   return m_mask;
 }
 
-InputFilter::Condition *InputFilter::KeystrokeCondition::clone() const
+std::unique_ptr<InputFilter::Condition> InputFilter::KeystrokeCondition::clone() const
 {
-  return new KeystrokeCondition(m_events, m_key, m_mask);
+  return std::make_unique<KeystrokeCondition>(m_events, m_key, m_mask);
 }
 
 std::string InputFilter::KeystrokeCondition::format() const
@@ -126,9 +118,9 @@ KeyModifierMask InputFilter::MouseButtonCondition::getMask() const
   return m_mask;
 }
 
-InputFilter::Condition *InputFilter::MouseButtonCondition::clone() const
+std::unique_ptr<InputFilter::Condition> InputFilter::MouseButtonCondition::clone() const
 {
-  return new MouseButtonCondition(m_events, m_button, m_mask);
+  return std::make_unique<MouseButtonCondition>(m_events, m_button, m_mask);
 }
 
 std::string InputFilter::MouseButtonCondition::format() const
@@ -174,9 +166,9 @@ InputFilter::ScreenConnectedCondition::ScreenConnectedCondition(IEventQueue *eve
   // do nothing
 }
 
-InputFilter::Condition *InputFilter::ScreenConnectedCondition::clone() const
+std::unique_ptr<InputFilter::Condition> InputFilter::ScreenConnectedCondition::clone() const
 {
-  return new ScreenConnectedCondition(m_events, m_screen);
+  return std::make_unique<ScreenConnectedCondition>(m_events, m_screen);
 }
 
 std::string InputFilter::ScreenConnectedCondition::format() const
@@ -212,9 +204,9 @@ InputFilter::LockCursorToScreenAction::Mode InputFilter::LockCursorToScreenActio
   return m_mode;
 }
 
-InputFilter::Action *InputFilter::LockCursorToScreenAction::clone() const
+std::unique_ptr<InputFilter::Action> InputFilter::LockCursorToScreenAction::clone() const
 {
-  return new LockCursorToScreenAction(*this);
+  return std::make_unique<LockCursorToScreenAction>(*this);
 }
 
 std::string InputFilter::LockCursorToScreenAction::format() const
@@ -247,9 +239,9 @@ InputFilter::RestartServer::Mode InputFilter::RestartServer::getMode() const
   return m_mode;
 }
 
-InputFilter::Action *InputFilter::RestartServer::clone() const
+std::unique_ptr<InputFilter::Action> InputFilter::RestartServer::clone() const
 {
-  return new RestartServer(*this);
+  return std::make_unique<RestartServer>(*this);
 }
 
 std::string InputFilter::RestartServer::format() const
@@ -277,9 +269,9 @@ std::string InputFilter::SwitchToScreenAction::getScreen() const
   return m_screen;
 }
 
-InputFilter::Action *InputFilter::SwitchToScreenAction::clone() const
+std::unique_ptr<InputFilter::Action> InputFilter::SwitchToScreenAction::clone() const
 {
-  return new SwitchToScreenAction(*this);
+  return std::make_unique<SwitchToScreenAction>(*this);
 }
 
 std::string InputFilter::SwitchToScreenAction::format() const
@@ -316,9 +308,9 @@ Direction InputFilter::SwitchInDirectionAction::getDirection() const
   return m_direction;
 }
 
-InputFilter::Action *InputFilter::SwitchInDirectionAction::clone() const
+std::unique_ptr<InputFilter::Action> InputFilter::SwitchInDirectionAction::clone() const
 {
-  return new SwitchInDirectionAction(*this);
+  return std::make_unique<SwitchInDirectionAction>(*this);
 }
 
 std::string InputFilter::SwitchInDirectionAction::format() const
@@ -341,9 +333,9 @@ InputFilter::SwitchToNextScreenAction::SwitchToNextScreenAction(IEventQueue *eve
   // do nothing
 }
 
-InputFilter::Action *InputFilter::SwitchToNextScreenAction::clone() const
+std::unique_ptr<InputFilter::Action> InputFilter::SwitchToNextScreenAction::clone() const
 {
-  return new SwitchToNextScreenAction(*this);
+  return std::make_unique<SwitchToNextScreenAction>(*this);
 }
 
 std::string InputFilter::SwitchToNextScreenAction::format() const
@@ -387,9 +379,9 @@ std::set<std::string> InputFilter::KeyboardBroadcastAction::getScreens() const
   return screens;
 }
 
-InputFilter::Action *InputFilter::KeyboardBroadcastAction::clone() const
+std::unique_ptr<InputFilter::Action> InputFilter::KeyboardBroadcastAction::clone() const
 {
-  return new KeyboardBroadcastAction(*this);
+  return std::make_unique<KeyboardBroadcastAction>(*this);
 }
 
 std::string InputFilter::KeyboardBroadcastAction::format() const
@@ -420,7 +412,7 @@ void InputFilter::KeyboardBroadcastAction::perform(const Event &event)
   );
 }
 
-InputFilter::KeystrokeAction::KeystrokeAction(IEventQueue *events, IPlatformScreen::KeyInfo *info, bool press)
+InputFilter::KeystrokeAction::KeystrokeAction(IEventQueue *events, const IPlatformScreen::KeyInfo &info, bool press)
     : m_keyInfo(info),
       m_press(press),
       m_events(events)
@@ -428,18 +420,7 @@ InputFilter::KeystrokeAction::KeystrokeAction(IEventQueue *events, IPlatformScre
   // do nothing
 }
 
-InputFilter::KeystrokeAction::~KeystrokeAction()
-{
-  delete m_keyInfo;
-}
-
-void InputFilter::KeystrokeAction::adoptInfo(IPlatformScreen::KeyInfo *info)
-{
-  delete m_keyInfo;
-  m_keyInfo = info;
-}
-
-const IPlatformScreen::KeyInfo *InputFilter::KeystrokeAction::getInfo() const
+const IPlatformScreen::KeyInfo &InputFilter::KeystrokeAction::getInfo() const
 {
   return m_keyInfo;
 }
@@ -449,28 +430,27 @@ bool InputFilter::KeystrokeAction::isOnPress() const
   return m_press;
 }
 
-InputFilter::Action *InputFilter::KeystrokeAction::clone() const
+std::unique_ptr<InputFilter::Action> InputFilter::KeystrokeAction::clone() const
 {
-  IKeyState::KeyInfo *info = IKeyState::KeyInfo::alloc(*m_keyInfo);
-  return new KeystrokeAction(m_events, info, m_press);
+  return std::make_unique<KeystrokeAction>(*this);
 }
 
 std::string InputFilter::KeystrokeAction::format() const
 {
   const char *type = formatName();
 
-  if (m_keyInfo->m_screens[0] == '\0') {
+  if (m_keyInfo.m_screens[0] == '\0') {
     return deskflow::string::sprintf(
-        "%s(%s)", type, deskflow::KeyMap::formatKey(m_keyInfo->m_key, m_keyInfo->m_mask).c_str()
+        "%s(%s)", type, deskflow::KeyMap::formatKey(m_keyInfo.m_key, m_keyInfo.m_mask).c_str()
     );
-  } else if (m_keyInfo->m_screens[0] == '*') {
+  } else if (m_keyInfo.m_screens[0] == '*') {
     return deskflow::string::sprintf(
-        "%s(%s,*)", type, deskflow::KeyMap::formatKey(m_keyInfo->m_key, m_keyInfo->m_mask).c_str()
+        "%s(%s,*)", type, deskflow::KeyMap::formatKey(m_keyInfo.m_key, m_keyInfo.m_mask).c_str()
     );
   } else {
     return deskflow::string::sprintf(
-        "%s(%s,%s)", type, deskflow::KeyMap::formatKey(m_keyInfo->m_key, m_keyInfo->m_mask).c_str(),
-        m_keyInfo->m_screens.c_str()
+        "%s(%s,%s)", type, deskflow::KeyMap::formatKey(m_keyInfo.m_key, m_keyInfo.m_mask).c_str(),
+        m_keyInfo.m_screens.c_str()
     );
   }
 }
@@ -483,7 +463,7 @@ void InputFilter::KeystrokeAction::perform(const Event &event)
   EventTypes type = m_press ? KeyStateKeyDown : KeyStateKeyUp;
 
   m_events->addEvent(Event(PrimaryScreenFakeInputBegin, event.getTarget(), nullptr, Flags::DeliverImmediately));
-  m_events->addEvent(Event(type, event.getTarget(), m_keyInfo, Flags::DeliverImmediately | Flags::DontFreeData));
+  m_events->addEvent(Event(type, event.getTarget(), &m_keyInfo, Flags::DeliverImmediately | Flags::DontFreeData));
   m_events->addEvent(Event(PrimaryScreenFakeInputEnd, event.getTarget(), nullptr, Flags::DeliverImmediately));
 }
 
@@ -512,9 +492,9 @@ bool InputFilter::MouseButtonAction::isOnPress() const
   return m_press;
 }
 
-InputFilter::Action *InputFilter::MouseButtonAction::clone() const
+std::unique_ptr<InputFilter::Action> InputFilter::MouseButtonAction::clone() const
 {
-  return new MouseButtonAction(m_events, m_buttonInfo, m_press);
+  return std::make_unique<MouseButtonAction>(m_events, m_buttonInfo, m_press);
 }
 
 std::string InputFilter::MouseButtonAction::format() const
@@ -553,96 +533,38 @@ const char *InputFilter::MouseButtonAction::formatName() const
 // InputFilter::Rule
 //
 
-InputFilter::Rule::Rule(Condition *adoptedCondition) : m_condition(adoptedCondition)
+InputFilter::Rule::Rule(std::unique_ptr<Condition> condition) : m_condition(std::move(condition))
 {
   // do nothing
 }
 
-InputFilter::Rule::Rule(const Rule &rule)
+InputFilter::Rule::Rule(const Rule &rule) : m_condition(rule.m_condition ? rule.m_condition->clone() : nullptr)
 {
-  copy(rule);
-}
-
-InputFilter::Rule::~Rule()
-{
-  clear();
+  for (const auto &action : rule.m_activateActions) {
+    m_activateActions.push_back(action->clone());
+  }
+  for (const auto &action : rule.m_deactivateActions) {
+    m_deactivateActions.push_back(action->clone());
+  }
 }
 
 InputFilter::Rule &InputFilter::Rule::operator=(const Rule &rule)
 {
   if (&rule != this) {
-    copy(rule);
+    *this = Rule(rule);
   }
   return *this;
 }
 
-void InputFilter::Rule::clear()
+void InputFilter::Rule::setCondition(std::unique_ptr<Condition> condition)
 {
-  delete m_condition;
-  for (auto i = m_activateActions.begin(); i != m_activateActions.end(); ++i) {
-    delete *i;
-  }
-  for (auto i = m_deactivateActions.begin(); i != m_deactivateActions.end(); ++i) {
-    delete *i;
-  }
-
-  m_condition = nullptr;
-  m_activateActions.clear();
-  m_deactivateActions.clear();
+  m_condition = std::move(condition);
 }
 
-void InputFilter::Rule::copy(const Rule &rule)
-{
-  clear();
-  if (rule.m_condition != nullptr) {
-    m_condition = rule.m_condition->clone();
-  }
-  for (auto i = rule.m_activateActions.begin(); i != rule.m_activateActions.end(); ++i) {
-    m_activateActions.push_back((*i)->clone());
-  }
-  for (auto i = rule.m_deactivateActions.begin(); i != rule.m_deactivateActions.end(); ++i) {
-    m_deactivateActions.push_back((*i)->clone());
-  }
-}
-
-void InputFilter::Rule::setCondition(Condition *adopted)
-{
-  delete m_condition;
-  m_condition = adopted;
-}
-
-void InputFilter::Rule::adoptAction(Action *action, bool onActivation)
+void InputFilter::Rule::adoptAction(std::unique_ptr<Action> action, bool onActivation)
 {
   if (action != nullptr) {
-    if (onActivation) {
-      m_activateActions.push_back(action);
-    } else {
-      m_deactivateActions.push_back(action);
-    }
-  }
-}
-
-void InputFilter::Rule::removeAction(bool onActivation, uint32_t index)
-{
-  if (onActivation) {
-    delete m_activateActions[index];
-    m_activateActions.erase(m_activateActions.begin() + index);
-  } else {
-    delete m_deactivateActions[index];
-    m_deactivateActions.erase(m_deactivateActions.begin() + index);
-  }
-}
-
-void InputFilter::Rule::replaceAction(Action *adopted, bool onActivation, uint32_t index)
-{
-  if (adopted == nullptr) {
-    removeAction(onActivation, index);
-  } else if (onActivation) {
-    delete m_activateActions[index];
-    m_activateActions[index] = adopted;
-  } else {
-    delete m_deactivateActions[index];
-    m_deactivateActions[index] = adopted;
+    (onActivation ? m_activateActions : m_deactivateActions).push_back(std::move(action));
   }
 }
 
@@ -687,7 +609,7 @@ bool InputFilter::Rule::handleEvent(const Event &event)
   }
 
   // perform actions
-  for (auto action : *actions) {
+  for (const auto &action : *actions) {
     LOG_VERBOSE("hotkey: %s", action->format().c_str());
     action->perform(event);
   }
@@ -731,16 +653,7 @@ std::string InputFilter::Rule::format() const
 
 const InputFilter::Condition *InputFilter::Rule::getCondition() const
 {
-  return m_condition;
-}
-
-uint32_t InputFilter::Rule::getNumActions(bool onActivation) const
-{
-  if (onActivation) {
-    return static_cast<uint32_t>(m_activateActions.size());
-  } else {
-    return static_cast<uint32_t>(m_deactivateActions.size());
-  }
+  return m_condition.get();
 }
 
 const InputFilter::Action &InputFilter::Rule::getAction(bool onActivation, uint32_t index) const
@@ -783,9 +696,9 @@ InputFilter &InputFilter::operator=(const InputFilter &x)
   return *this;
 }
 
-void InputFilter::addFilterRule(const Rule &rule)
+void InputFilter::addFilterRule(Rule rule)
 {
-  m_ruleList.push_back(rule);
+  m_ruleList.push_back(std::move(rule));
   if (m_primaryClient != nullptr) {
     m_ruleList.back().enable(m_primaryClient);
   }
@@ -855,11 +768,6 @@ std::string InputFilter::format(const std::string_view &linePrefix) const
     s += "\n";
   }
   return s;
-}
-
-uint32_t InputFilter::getNumRules() const
-{
-  return static_cast<uint32_t>(m_ruleList.size());
 }
 
 bool InputFilter::operator==(const InputFilter &x) const

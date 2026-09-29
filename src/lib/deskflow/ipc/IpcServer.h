@@ -6,9 +6,11 @@
 
 #pragma once
 
+#include "DaemonPolicy.h"
+
+#include <QHash>
 #include <QLocalServer>
 #include <QObject>
-#include <QSet>
 
 #include <optional>
 
@@ -31,8 +33,8 @@ public:
 
 Q_SIGNALS:
   void logLevelChanged(const QString &logLevel);
-  void configFileChanged(const QString &configFile, bool fromAdmin, const QString &ownerSid);
-  void startProcessRequested(bool fromAdmin);
+  void configChanged(const deskflow::core::ipc::DaemonConfig &config);
+  void startProcessRequested(const deskflow::core::ipc::IpcCaller &caller);
   void stopProcessRequested();
   void clearSettingsRequested();
 
@@ -51,27 +53,36 @@ protected:
     return true;
   }
 
-#if defined(Q_OS_WIN)
-  struct PipeClient
+  //! Commands still accepted from a client whose version does not match; with none, it is disconnected.
+  virtual QStringList versionMismatchCommands() const
   {
-    quint32 sessionId = 0;
-    bool isAdmin = false;
-    QString userSid;
-  };
-  static std::optional<PipeClient> pipeClient(const QLocalSocket *clientSocket);
+    return {};
+  }
+
+#if defined(Q_OS_WIN)
+  static std::optional<IpcCaller> pipeCaller(const QLocalSocket *clientSocket);
 #endif
 
 private:
+  enum class Handshake
+  {
+    Pending,
+    Done,
+    VersionMismatch
+  };
+
   bool hasLineBreak(const QString &message) const;
   void processMessage(QLocalSocket *clientSocket, const QString &message);
+  void processHello(QLocalSocket *clientSocket, const QStringList &parts);
   virtual void processCommand(QLocalSocket *clientSocket, const QString &command, const QStringList &parts) = 0;
+  void dropClient(QLocalSocket *clientSocket);
   void handleNewConnection();
   void handleReadyRead();
   void handleDisconnected();
   void handleErrorOccurred();
 
   QLocalServer *m_server;
-  QSet<QLocalSocket *> m_clients;
+  QHash<QLocalSocket *, Handshake> m_clients;
   QString m_serverName;
   QLocalServer::SocketOptions m_socketOptions;
   QStringList m_pendingMessages;

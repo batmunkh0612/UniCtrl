@@ -21,6 +21,8 @@ private Q_SLOTS:
   void printLevelToHigh();
   void printInfoWithFileAndLine();
   void printErrWithFileAndLine();
+  void printMessageOfExactlyTheBufferSize();
+  void printEncodingErrorLogsTheFormat();
 
 private:
   Log m_log;

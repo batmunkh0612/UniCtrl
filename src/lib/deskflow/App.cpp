@@ -14,7 +14,6 @@
 #include "common/ExitCodes.h"
 #include "common/Settings.h"
 #include "deskflow/DeskflowException.h"
-#include "mt/ThreadException.h"
 
 #if defined(Q_OS_WIN)
 #include "arch/win32/ArchMiscWindows.h"
@@ -206,12 +205,4 @@ void App::quit() const
 {
   LOG_INFO("quitting");
   getEvents()->addEvent(Event(EventTypes::Quit));
-}
-
-void App::runEventsLoop(const void *)
-{
-  int exitCode = m_events->loop();
-  if (exitCode != s_exitSuccess) {
-    throw ThreadExitException(new LoopErrorCode(exitCode));
-  }
 }

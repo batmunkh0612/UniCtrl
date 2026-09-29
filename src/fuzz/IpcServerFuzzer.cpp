@@ -10,6 +10,7 @@
 #include "FuzzSupport.h"
 #include "IpcFuzzSupport.h"
 
+#include "common/VersionInfo.h"
 #include "deskflow/ipc/IpcServer.h"
 
 #include <QLocalSocket>
@@ -55,6 +56,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     client.abort();
     client.connectToServer(deskflow::fuzz::socketName("server"));
     deskflow::fuzz::check(client.waitForConnected(10000), "cannot connect to the ipc server");
+    // Commands are only accepted after a matching hello.
+    client.write(QStringLiteral("hello=%1+%2\n").arg(kVersion, kVersionGitSha).toUtf8());
   }
 
   const auto sentinel = QString::number(++run);

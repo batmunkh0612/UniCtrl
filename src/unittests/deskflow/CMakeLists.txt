@@ -85,13 +85,10 @@ create_test(
   WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/deskflow"
 )
 
-if(BUILD_X11_SUPPORT)
-  create_test(
-    NAME XkbLayoutParserTests
-    DEPENDS domain
-    LIBS arch base ${extra_libs}
-    SOURCE XkbLayoutParserTests.cpp
-    WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/deskflow"
-  )
-endif()
-
+create_test(
+  NAME DaemonPolicyTests
+  DEPENDS app
+  LIBS arch base ${extra_libs}
+  SOURCE DaemonPolicyTests.cpp
+  WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/deskflow"
+)

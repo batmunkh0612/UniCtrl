@@ -345,17 +345,9 @@ int ClientApp::start()
   return mainLoop();
 }
 
-int ClientApp::runInner(StartupFunc startup)
+int ClientApp::runInner(const StartupFunc &startup)
 {
-  int result;
-  try {
-    // run
-    result = startup();
-  } catch (...) {
-    throw;
-  }
-
-  return result;
+  return startup();
 }
 
 NetworkAddress &ClientApp::getCurrentServerAddress()
@@ -370,7 +362,7 @@ void ClientApp::tryNextServer()
 {
   if (m_serverAddresses.size() > 1) {
     m_currentServerIndex = (m_currentServerIndex + 1) % m_serverAddresses.size();
-    LOG_DEBUG("switching to server %zu of %zu", m_currentServerIndex + 1, m_serverAddresses.size());
+    LOG_DEBUG("switching to server %zu of %lld", m_currentServerIndex + 1, m_serverAddresses.size());
   }
 }
 

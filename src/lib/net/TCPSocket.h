@@ -14,6 +14,8 @@
 #include "mt/Mutex.h"
 #include "net/IDataSocket.h"
 
+#include <chrono>
+#include <cstddef>
 #include <functional>
 
 class Mutex;
@@ -29,6 +31,11 @@ A data socket using TCP.
 class TCPSocket : public IDataSocket
 {
 public:
+  //! Output beyond this is allowed only while the peer keeps reading
+  static constexpr std::size_t s_maxOutputBufferSize = 64 * 1024 * 1024;
+  //! How long the peer may read nothing before output beyond the cap drops it
+  static constexpr std::chrono::steady_clock::duration s_outputStallTimeout = std::chrono::seconds(10);
+
   TCPSocket(
       IEventQueue *events, SocketMultiplexer *socketMultiplexer,
       IArchNetwork::AddressFamily family = IArchNetwork::AddressFamily::INet
@@ -142,6 +149,7 @@ protected:
 
   StreamBuffer m_inputBuffer;
   StreamBuffer m_outputBuffer;
+  std::chrono::steady_clock::duration m_outputStallTimeout = s_outputStallTimeout;
 
 private:
   void init();
@@ -162,4 +170,6 @@ private:
   IEventQueue *m_events;
   CondVar<bool> m_flushed;
   SocketMultiplexer *m_socketMultiplexer;
+  //! When the peer last took output, or the output buffer last became non-empty
+  std::chrono::steady_clock::time_point m_lastOutputProgress;
 };

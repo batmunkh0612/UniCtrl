@@ -8,6 +8,7 @@
 #include "SecureUtils.h"
 
 #include "base/FinalAction.h"
+#include "common/FileTrust.h"
 
 #include <openssl/evp.h>
 #include <openssl/pem.h>
@@ -41,29 +42,23 @@ namespace deskflow {
 namespace {
 
 #if defined(Q_OS_WIN)
-// Owner, SYSTEM, Administrators, and the creating user explicitly: an elevated
-// process's files are owned by Administrators, which would lock the user out.
-std::wstring privateFileSddl()
+std::wstring privateFileSddl(const std::filesystem::path &path)
 {
-  std::wstring sddl = L"D:P(A;;FA;;;OW)(A;;FA;;;SY)(A;;FA;;;BA)";
-
+  QString userSid;
   HANDLE token = nullptr;
-  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
-    return sddl;
+  if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+    auto tokenClose = finally([token]() { CloseHandle(token); });
+    DWORD size = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &size);
+    std::vector<BYTE> buffer(size);
+    LPWSTR sid = nullptr;
+    if (size != 0 && GetTokenInformation(token, TokenUser, buffer.data(), size, &size) &&
+        ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER *>(buffer.data())->User.Sid, &sid)) {
+      userSid = QString::fromWCharArray(sid);
+      LocalFree(sid);
+    }
   }
-  auto tokenClose = finally([token]() { CloseHandle(token); });
-
-  DWORD size = 0;
-  GetTokenInformation(token, TokenUser, nullptr, 0, &size);
-  std::vector<BYTE> buffer(size);
-  LPWSTR sid = nullptr;
-  if (size == 0 || !GetTokenInformation(token, TokenUser, buffer.data(), size, &size) ||
-      !ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER *>(buffer.data())->User.Sid, &sid)) {
-    return sddl;
-  }
-  sddl += L"(A;;FA;;;" + std::wstring(sid) + L")";
-  LocalFree(sid);
-  return sddl;
+  return filetrust::privateFileSddl(QString::fromStdWString(path.wstring()), userSid).toStdWString();
 }
 #endif
 
@@ -72,11 +67,10 @@ std::wstring privateFileSddl()
 FILE *createPrivateFile(const std::filesystem::path &path)
 {
 #if defined(Q_OS_WIN)
-  // The tls dir is under ProgramData, which every user can read. The DACL is
-  // applied atomically at creation, and no sharing means no other handle.
+  // The DACL is applied atomically at creation, and no sharing means no other handle.
   PSECURITY_DESCRIPTOR descriptor = nullptr;
   if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
-          privateFileSddl().c_str(), SDDL_REVISION_1, &descriptor, nullptr
+          privateFileSddl(path).c_str(), SDDL_REVISION_1, &descriptor, nullptr
       )) {
     return nullptr;
   }

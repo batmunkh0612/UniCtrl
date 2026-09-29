@@ -57,9 +57,8 @@ bool hasEntry(const KeyEntries &entries, KeyID id, KeyModifierMask required)
   });
 }
 
-void verifyLetterNeedsShiftOrCapsLock(bool useXKB)
+void verifyLetterNeedsShiftOrCapsLock(Display *display, bool useXKB)
 {
-  Display *display = XOpenDisplay(nullptr);
   if (display == nullptr) {
     QSKIP("needs an X server");
   }
@@ -80,7 +79,6 @@ void verifyLetterNeedsShiftOrCapsLock(bool useXKB)
     QVERIFY(hasEntry(entries, 'A', KeyModifierShift));
     QVERIFY(hasEntry(entries, 'A', KeyModifierCapsLock));
   }
-  XCloseDisplay(display);
 }
 } // namespace
 
@@ -88,6 +86,14 @@ void XWindowsKeyStateTests::initTestCase()
 {
   m_arch.init();
   m_log.setFilter(LogLevel::Level::Error);
+  m_display = XOpenDisplay(nullptr);
+}
+
+void XWindowsKeyStateTests::cleanupTestCase()
+{
+  if (m_display != nullptr) {
+    XCloseDisplay(m_display);
+  }
 }
 
 void XWindowsKeyStateTests::sensitivityFromKeysyms_letter_shiftAndCapsLock()
@@ -137,12 +143,12 @@ void XWindowsKeyStateTests::levelKeyID_plainKeyWithoutLevelKeysym_none()
 
 void XWindowsKeyStateTests::updateKeyMap_coreProtocol_letterNeedsShiftOrCapsLock()
 {
-  verifyLetterNeedsShiftOrCapsLock(false);
+  verifyLetterNeedsShiftOrCapsLock(m_display, false);
 }
 
 void XWindowsKeyStateTests::updateKeyMap_xkb_letterNeedsShiftOrCapsLock()
 {
-  verifyLetterNeedsShiftOrCapsLock(true);
+  verifyLetterNeedsShiftOrCapsLock(m_display, true);
 }
 
 QTEST_MAIN(XWindowsKeyStateTests)

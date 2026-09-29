@@ -49,5 +49,5 @@ void StreamChunker::sendClipboard(
 
   events->addEvent(Event(EventTypes::ClipboardSending, eventTarget, end));
 
-  LOG_DEBUG("sent clipboard size=%d", sentLength);
+  LOG_DEBUG("sent clipboard size=%zu", sentLength);
 }

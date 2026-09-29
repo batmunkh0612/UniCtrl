@@ -42,6 +42,7 @@ Q_SIGNALS:
   void versionMismatch();
 
 private Q_SLOTS:
+  void handleConnected();
   void handleDisconnected();
   void handleErrorOccurred();
   void handleReadyRead();
@@ -64,7 +65,8 @@ protected:
 
 private:
   void attemptConnection();
-  void handleHandshakeMessage(const QStringList &parts);
+  //! @return false when the connection was refused.
+  bool handleHandshakeMessage(const QStringList &parts);
 
   QLocalSocket *m_socket;
   State m_state{State::Unconnected};

@@ -87,7 +87,7 @@ MSWindowsScreen::MSWindowsScreen(bool isPrimary, bool useHooks, IEventQueue *eve
     m_window = createWindow(m_class, kAppNameW);
     setupMouseKeys();
     LOG_DEBUG("screen shape: %d,%d %dx%d %s", m_x, m_y, m_w, m_h, m_multimon ? "(multi-monitor)" : "");
-    LOG_DEBUG("window is 0x%08x", m_window);
+    LOG_DEBUG("window is %p", static_cast<void *>(m_window));
 
     if (Settings::value(Settings::Core::PreventSleep).toBool()) {
       m_powerManager.disableSleep();
@@ -478,8 +478,6 @@ void MSWindowsScreen::updateDesktopThread()
 void MSWindowsScreen::reconfigure(uint32_t activeSides)
 {
   assert(m_isPrimary);
-  const static auto sidesText = sidesMaskToString(activeSides);
-  LOG_DEBUG("active sides: %s (0x%02x)", sidesText.c_str(), activeSides);
   m_hook.setSides(activeSides);
 }
 
@@ -774,7 +772,7 @@ void MSWindowsScreen::sendClipboardEvent(EventTypes type, ClipboardID id)
 {
   ClipboardInfo *info = (ClipboardInfo *)malloc(sizeof(ClipboardInfo));
   if (info == nullptr) {
-    LOG_ERR("malloc failed on %s:%s", __FILE__, __LINE__);
+    LOG_ERR("malloc failed on %s:%d", __FILE__, __LINE__);
     return;
   }
   info->m_id = id;
@@ -818,7 +816,9 @@ bool MSWindowsScreen::onPreDispatch(HWND hwnd, UINT message, WPARAM wParam, LPAR
     return onScreensaver(wParam != 0);
 
   case DESKFLOW_MSG_DEBUG:
-    LOG_VERBOSE("hook: 0x%08x 0x%08x", wParam, lParam);
+    LOG_VERBOSE(
+        "hook: 0x%08llx 0x%08llx", static_cast<unsigned long long>(wParam), static_cast<unsigned long long>(lParam)
+    );
     return true;
   }
 

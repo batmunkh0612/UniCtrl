@@ -181,4 +181,35 @@ void EventQueueTests::waitForReady_afterLoopStarted_returns()
   QVERIFY(!threw);
 }
 
+void EventQueueTests::newOneShotTimer_fromOtherThread_fires()
+{
+  constexpr int timerCount = 2000;
+  EventQueue events;
+  int target = 0;
+  std::atomic<int> fired = 0;
+  events.addHandler(EventTypes::Timer, &target, [&events, &fired](const Event &event) {
+    events.deleteTimer(static_cast<IEventQueue::TimerEvent *>(event.getData())->m_timer);
+    ++fired;
+  });
+  // keeps the event thread working its timer queue while another thread adds to it
+  auto *tick = events.newTimer(0.001, nullptr);
+
+  std::thread consumer([&events] { events.loop(); });
+  std::thread producer([&events, &target] {
+    for (int i = 0; i < timerCount; ++i) {
+      events.newOneShotTimer(0.001, &target);
+    }
+  });
+  producer.join();
+
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  while (fired < timerCount && std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  events.addEvent(Event(EventTypes::Quit));
+  consumer.join();
+  events.deleteTimer(tick);
+  QCOMPARE(fired.load(), timerCount);
+}
+
 QTEST_MAIN(EventQueueTests)

@@ -9,6 +9,7 @@
 #include "LogLevel.h"
 #include "NetworkProtocol.h"
 #include "UrlConstants.h"
+#include "common/FileTrust.h"
 #include "common/KeyboardModifier.h"
 
 #include <QCoreApplication>
@@ -96,7 +97,7 @@ Settings::Settings(QObject *parent) : QObject(parent), m_settingsWatcher{new QFi
 #endif
   else if (QFile(UserSettingFile).exists())
     fileToLoad = UserSettingFile;
-  else if (QFile(SystemSettingFile).exists())
+  else if (QFile(SystemSettingFile).exists() && deskflow::filetrust::isAdminProtected(SystemSettingFile))
     fileToLoad = SystemSettingFile;
   else
     fileToLoad = UserSettingFile;
@@ -140,6 +141,15 @@ void Settings::upgradeSettings()
       m_settings->setValue(newKey, m_settings->value(oldKey));
     }
   }
+
+#ifdef Q_OS_WIN
+  // A user's certificate used to default to ProgramData, where every user could read and replace it; they now get their
+  // own. For machine-wide settings it is still the default, so an admin's deployed file is not rewritten.
+  if (const auto legacyCertificate = QStringLiteral("%1/tls/%2.pem").arg(SystemDir, kAppId);
+      QFileInfo(m_settings->fileName()).absolutePath().compare(SystemDir, Qt::CaseInsensitive) != 0 &&
+      m_settings->value(Security::Certificate).toString().compare(legacyCertificate, Qt::CaseInsensitive) == 0)
+    m_settings->remove(Security::Certificate);
+#endif
 }
 
 void Settings::cleanSettings()
@@ -254,8 +264,14 @@ QVariant Settings::defaultValue(const QString &key)
     return Settings::ProcessMode::Desktop;
   }
 
-  if (key == Daemon::LogFile)
+  if (key == Daemon::LogFile) {
+#ifdef Q_OS_WIN
+    // Written by the SYSTEM daemon and read by the GUI, so it stays in the admin-owned machine-wide folder.
+    if (!Settings::isPortableMode())
+      return QStringLiteral("%1/%2-daemon.log").arg(SystemDir, kAppId);
+#endif
     return QStringLiteral("%1/%2-daemon.log").arg(Settings::settingsPath(), kAppId);
+  }
 
   if (key == Client::YScrollScale || key == Client::XScrollScale)
     return 1.0;
@@ -339,11 +355,7 @@ QString Settings::settingsFile()
 
 QString Settings::settingsPath()
 {
-#ifdef Q_OS_WIN
-  if (!isPortableMode())
-    return SystemDir;
-#endif
-
+  // Never depends on who asks: the GUI and a SYSTEM core started with the same file must find the same files.
   QMutexLocker locker(&settingsMutex());
   return QFileInfo(instance()->m_settings->fileName()).absolutePath();
 }

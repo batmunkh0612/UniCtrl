@@ -7,7 +7,6 @@
 #include "DaemonIpcServer.h"
 
 #include "base/Log.h"
-#include "common/Constants.h"
 
 #include <QLocalSocket>
 #include <QVariant>
@@ -22,14 +21,25 @@ namespace deskflow::core::ipc {
 const auto kAckMessage = "ok";
 const auto kErrorMessage = "error";
 const auto kAdminProperty = "deskflowIpcAdmin";
-#if defined(Q_OS_WIN)
+const auto kFilteredAdminProperty = "deskflowIpcFilteredAdmin";
 const auto kSessionProperty = "deskflowIpcSession";
-#endif
 const auto kUserSidProperty = "deskflowIpcUserSid";
 
+namespace {
+
+IpcCaller callerProperties(const QLocalSocket *clientSocket)
+{
+  return {
+      clientSocket->property(kAdminProperty).toBool(), clientSocket->property(kFilteredAdminProperty).toBool(),
+      clientSocket->property(kSessionProperty).toUInt(), clientSocket->property(kUserSidProperty).toString()
+  };
+}
+
+} // namespace
+
 // The daemon runs as SYSTEM but the GUI runs as a regular user, so the pipe is open to all and callers are checked.
-DaemonIpcServer::DaemonIpcServer(QObject *parent, const QString &logFilename)
-    : IpcServer(parent, kDaemonIpcName, QStringLiteral("daemon"), QLocalServer::WorldAccessOption),
+DaemonIpcServer::DaemonIpcServer(QObject *parent, const QString &logFilename, const QString &serverName)
+    : IpcServer(parent, serverName, QStringLiteral("daemon"), QLocalServer::WorldAccessOption),
       m_logFilename(logFilename)
 {
   // do nothing
@@ -37,18 +47,25 @@ DaemonIpcServer::DaemonIpcServer(QObject *parent, const QString &logFilename)
 
 void DaemonIpcServer::processCommand(QLocalSocket *clientSocket, const QString &command, const QStringList &parts)
 {
-  if (!isStillInConsoleSession(clientSocket)) {
+  const auto caller = callerProperties(clientSocket);
+  if (!policy::daemonAcceptsCommand(caller, consoleSessionId())) {
+    LOG_WARN("daemon ipc server refused command from non-admin client no longer on the console session");
     writeToClientSocket(clientSocket, kErrorMessage);
     return;
   }
 
-  if (command == QStringLiteral("logLevel")) {
-    processLogLevel(clientSocket, parts);
+  const auto arg = parts.value(1);
+  if (command == QStringLiteral("logLevel") && !arg.isEmpty()) {
+    LOG_DEBUG("daemon ipc server got new log level: %s", arg.toUtf8().constData());
+    Q_EMIT logLevelChanged(arg);
+    writeToClientSocket(clientSocket, kAckMessage);
   } else if (command == QStringLiteral("configFile")) {
     processConfigFile(clientSocket, parts);
   } else if (command == QStringLiteral("start")) {
     LOG_DEBUG("daemon ipc server got start message");
-    Q_EMIT startProcessRequested(clientSocket->property(kAdminProperty).toBool());
+    m_starter = clientSocket;
+    Q_EMIT startProcessRequested(caller);
+    m_starter = nullptr;
     writeToClientSocket(clientSocket, kAckMessage);
   } else if (command == QStringLiteral("stop")) {
     LOG_DEBUG("daemon ipc server got stop message");
@@ -56,98 +73,71 @@ void DaemonIpcServer::processCommand(QLocalSocket *clientSocket, const QString &
     writeToClientSocket(clientSocket, kAckMessage);
   } else if (command == QStringLiteral("logPath")) {
     LOG_DEBUG("daemon ipc server got log path request");
-    writeToClientSocket(clientSocket, QStringLiteral("logPath=%1").arg(m_logFilename.toUtf8()));
+    writeToClientSocket(clientSocket, QStringLiteral("logPath=%1").arg(m_logFilename));
   } else if (command == QStringLiteral("clearSettings")) {
     LOG_DEBUG("daemon ipc server got clear settings message");
     Q_EMIT clearSettingsRequested();
     writeToClientSocket(clientSocket, kAckMessage);
   } else {
-    LOG_WARN("daemon ipc server got unknown command: %s", command.toUtf8().constData());
+    LOG_WARN("daemon ipc server got invalid command: %s", command.toUtf8().constData());
+    writeToClientSocket(clientSocket, kErrorMessage);
   }
 }
 
-void DaemonIpcServer::processLogLevel(QLocalSocket *&clientSocket, const QStringList &messageParts)
+void DaemonIpcServer::replyToStarter(const QString &command, const QString &args)
 {
-  if (messageParts.size() < 2) {
-    LOG_ERR("daemon ipc server got invalid log level message");
-    writeToClientSocket(clientSocket, kErrorMessage);
-    return;
+  if (m_starter != nullptr) {
+    writeToClientSocket(m_starter, QStringLiteral("%1=%2").arg(command, args));
   }
-
-  const auto &logLevel = messageParts.at(1);
-  if (logLevel.isEmpty()) {
-    LOG_ERR("daemon ipc server got empty log level");
-    writeToClientSocket(clientSocket, kErrorMessage);
-    return;
-  }
-
-  LOG_DEBUG("daemon ipc server got new log level: %s", logLevel.toUtf8().constData());
-  Q_EMIT logLevelChanged(logLevel);
-  writeToClientSocket(clientSocket, kAckMessage);
 }
 
 void DaemonIpcServer::processConfigFile(QLocalSocket *&clientSocket, const QStringList &messageParts)
 {
-  if (messageParts.size() < 2) {
-    LOG_ERR("daemon ipc server got invalid config file message");
+  const auto file = messageParts.value(1);
+  const auto config = policy::configFromCaller(file, callerProperties(clientSocket));
+  if (!config) {
+    LOG_ERR("daemon ipc server refused config file path: %s", file.toUtf8().constData());
     writeToClientSocket(clientSocket, kErrorMessage);
     return;
   }
 
-  const auto &configFile = messageParts.at(1);
-  if (configFile.isEmpty()) {
-    LOG_ERR("daemon ipc server got empty config file path");
-    writeToClientSocket(clientSocket, kErrorMessage);
-    return;
-  }
-
-  LOG_DEBUG("daemon ipc server got config file: %s", configFile.toUtf8().constData());
-  Q_EMIT configFileChanged(
-      configFile, clientSocket->property(kAdminProperty).toBool(), clientSocket->property(kUserSidProperty).toString()
-  );
+  LOG_DEBUG("daemon ipc server got config file: %s", file.toUtf8().constData());
+  Q_EMIT configChanged(*config);
   writeToClientSocket(clientSocket, kAckMessage);
 }
 
-bool DaemonIpcServer::isStillInConsoleSession(const QLocalSocket *clientSocket) const
-{
-#if defined(Q_OS_WIN)
-  // The console user may have changed since this client connected.
-  if (!clientSocket->property(kAdminProperty).toBool() &&
-      clientSocket->property(kSessionProperty).toUInt() != WTSGetActiveConsoleSessionId()) {
-    LOG_WARN("daemon ipc server refused command from non-admin client no longer on the console session");
-    return false;
-  }
-#else
-  Q_UNUSED(clientSocket)
-#endif
-  return true;
-}
-
-#if defined(Q_OS_WIN)
 bool DaemonIpcServer::isClientAllowed(QLocalSocket *clientSocket)
 {
-  const auto client = pipeClient(clientSocket);
-  if (!client) {
+  const auto caller = callerOf(clientSocket);
+  if (!caller || !policy::daemonAcceptsConnection(*caller, consoleSessionId())) {
+    LOG_WARN("daemon ipc server refused client (session %u)", caller ? caller->sessionId : 0);
     return false;
   }
 
-  // A non-admin config is tied to its owner, so the owner must be known.
-  if (!client->isAdmin && client->userSid.isEmpty()) {
-    LOG_WARN("daemon ipc server refused non-admin client with unknown user");
-    return false;
-  }
-
-  // The core runs on the console session, so only that session's user or an admin may control it.
-  if (!client->isAdmin && client->sessionId != WTSGetActiveConsoleSessionId()) {
-    LOG_WARN("daemon ipc server refused non-admin client from session %u", client->sessionId);
-    return false;
-  }
-
-  clientSocket->setProperty(kAdminProperty, client->isAdmin);
-  clientSocket->setProperty(kSessionProperty, client->sessionId);
-  clientSocket->setProperty(kUserSidProperty, client->userSid);
+  clientSocket->setProperty(kAdminProperty, caller->isAdmin);
+  clientSocket->setProperty(kFilteredAdminProperty, caller->isFilteredAdmin);
+  clientSocket->setProperty(kSessionProperty, caller->sessionId);
+  clientSocket->setProperty(kUserSidProperty, caller->userSid);
   return true;
 }
+
+std::optional<IpcCaller> DaemonIpcServer::callerOf(const QLocalSocket *clientSocket) const
+{
+#if defined(Q_OS_WIN)
+  return pipeCaller(clientSocket);
+#else
+  Q_UNUSED(clientSocket)
+  return std::nullopt;
 #endif
+}
+
+quint32 DaemonIpcServer::consoleSessionId() const
+{
+#if defined(Q_OS_WIN)
+  return WTSGetActiveConsoleSessionId();
+#else
+  return 0;
+#endif
+}
 
 } // namespace deskflow::core::ipc

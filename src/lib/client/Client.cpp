@@ -464,6 +464,11 @@ void Client::setupConnection()
   m_events->addHandler(EventTypes::StreamOutputShutdown, m_stream->getEventTarget(), [this](const auto &) {
     handleDisconnected();
   });
+  // the packet filter stops delivering after a bad length prefix, so waiting would only stall
+  m_events->addHandler(EventTypes::StreamInputFormatError, m_stream->getEventTarget(), [this](const auto &) {
+    LOG_ERR("server sent a malformed packet");
+    disconnect("server sent a malformed packet");
+  });
 }
 
 bool Client::setupScreen(int16_t protocolMinor)
@@ -533,6 +538,7 @@ void Client::cleanupConnection()
     m_events->removeHandler(StreamOutputError, m_stream->getEventTarget());
     m_events->removeHandler(StreamInputShutdown, m_stream->getEventTarget());
     m_events->removeHandler(StreamOutputShutdown, m_stream->getEventTarget());
+    m_events->removeHandler(StreamInputFormatError, m_stream->getEventTarget());
     m_events->removeHandler(SocketDisconnected, m_stream->getEventTarget());
     m_events->removeHandler(ClientDisconnectRequested, m_stream->getEventTarget());
     cleanupStream();

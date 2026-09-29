@@ -6,8 +6,12 @@
 
 #pragma once
 
+#include "deskflow/ipc/DaemonPolicy.h"
+
 #include <QObject>
 #include <QThread>
+
+#include <optional>
 
 class Event;
 class IEventQueue;
@@ -36,9 +40,11 @@ public:
   void run(QThread &daemonThread);
   void setForeground();
   void initLogging();
-  void connectIpcServer(const deskflow::core::ipc::DaemonIpcServer *ipcServer) const;
+  void connectIpcServer(deskflow::core::ipc::DaemonIpcServer *ipcServer);
+  //! When the machine-wide folder could not be made admin-only, nothing in it is used.
+  void setSystemDirTrusted(bool trusted);
 
-  static QString logFilename();
+  QString logFilename() const;
 
 private:
   void daemonize();
@@ -46,9 +52,10 @@ private:
   int mainLoop();
   int daemonLoop();
   void saveLogLevel(const QString &logLevel) const;
-  void setConfigFile(const QString &configFile, bool fromAdmin, const QString &ownerSid);
-  void startProcess(bool fromAdmin) const;
-  void applyWatchdogCommand(bool allowElevate) const;
+  void setConfig(const deskflow::core::ipc::DaemonConfig &config);
+  void startProcess(const deskflow::core::ipc::IpcCaller &caller) const;
+  //! @param starter Who asked for the start, or nothing when the boot config is re-applied.
+  void applyWatchdogCommand(const std::optional<deskflow::core::ipc::IpcCaller> &starter) const;
   void clearWatchdogCommand();
   void clearSettings();
 
@@ -61,8 +68,7 @@ private:
   IEventQueue &m_events;
   FileLogOutputter *m_pFileLogOutputter = nullptr;
   deskflow::core::ipc::DaemonIpcServer *m_ipcServer = nullptr;
-  QString m_configFile;
-  bool m_configFromAdmin = false;
-  QString m_configOwnerSid;
+  deskflow::core::ipc::DaemonConfig m_config;
+  QString m_untrustedDir;
   bool m_foreground = false;
 };

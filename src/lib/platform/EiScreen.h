@@ -14,6 +14,7 @@
 #endif
 #include "platform/XDGPowerManager.h"
 
+#include <atomic>
 #include <bitset>
 #include <climits>
 #include <libei.h>
@@ -157,7 +158,7 @@ private:
 
   // clipboard stuff
   std::unique_ptr<EiClipboard> m_clipboard;
-  size_t m_maximumClipboardSize = INT_MAX;
+  std::atomic<size_t> m_maximumClipboardSize = INT_MAX;
 
   std::vector<ei_device *> m_eiDevices;
 
@@ -177,7 +178,9 @@ private:
   // Chosen empirically on one machine in 2026-06; not derived from any protocol constant.
   static constexpr double s_idleEmulationTimeout = 4.0;
 
-  std::uint32_t m_activeSides = 0;
+  // read by portal callbacks on the glib thread; m_shapeMutex guards m_x/m_y/m_w/m_h writes and cross-thread reads
+  std::atomic<std::uint32_t> m_activeSides = 0;
+  mutable std::mutex m_shapeMutex;
   std::uint32_t m_x = 0;
   std::uint32_t m_y = 0;
   std::uint32_t m_w = 0;
@@ -189,8 +192,9 @@ private:
 
   // server: last pointer position
   // client: position sent before enter()
-  std::int32_t m_cursorX = 0;
-  std::int32_t m_cursorY = 0;
+  // server: also warped by portal activation on the glib thread
+  std::atomic<std::int32_t> m_cursorX = 0;
+  std::atomic<std::int32_t> m_cursorY = 0;
 
   double m_bufferDX = 0;
   double m_bufferDY = 0;

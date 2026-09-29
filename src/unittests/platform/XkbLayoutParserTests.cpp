@@ -8,7 +8,7 @@
 
 #include "XkbLayoutParserTests.h"
 
-#include "deskflow/unix/XkbLayoutsParser.h"
+#include "platform/XkbLayoutsParser.h"
 
 void XkbLayoutParserTests::convertLayouts()
 {

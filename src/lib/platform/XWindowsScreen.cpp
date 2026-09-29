@@ -14,7 +14,6 @@
 #include "base/IEventQueue.h"
 #include "base/Log.h"
 #include "base/Stopwatch.h"
-#include "deskflow/App.h"
 #include "deskflow/Clipboard.h"
 #include "deskflow/KeyMap.h"
 #include "deskflow/ScreenException.h"
@@ -107,7 +106,7 @@ XWindowsScreen::XWindowsScreen(const char *displayName, bool isPrimary, IEventQu
     m_screensaver = std::make_unique<XWindowsScreenSaver>(m_display, m_window, getEventTarget(), events);
     m_keyState = std::make_unique<XWindowsKeyState>(m_display, m_xkb, events, m_keyMap);
     LOG_DEBUG("screen shape: %d,%d %dx%d %s", m_x, m_y, m_w, m_h, m_xinerama ? "(xinerama)" : "");
-    LOG_DEBUG("window is 0x%08x", m_window);
+    LOG_DEBUG("window is 0x%08lx", m_window);
   } catch (...) {
     m_screensaver.reset();
     if (m_display != nullptr) {
@@ -454,8 +453,6 @@ void XWindowsScreen::getCursorPos(int32_t &x, int32_t &y) const
 
 void XWindowsScreen::reconfigure(uint32_t activeSides)
 {
-  const static auto sidesText = sidesMaskToString(activeSides);
-  LOG_DEBUG("active sides: %s (0x%02x)", sidesText.c_str(), activeSides);
   m_activeSides = activeSides;
 }
 
@@ -1709,11 +1706,11 @@ KeyID XWindowsScreen::mapKeyFromX(XKeyEvent *event) const
     XLookupString(event, dummy, 0, &keysym, nullptr);
   }
 
-  LOG_VERBOSE("mapped code=%d to keysym=0x%04x", event->keycode, keysym);
+  LOG_VERBOSE("mapped code=%d to keysym=0x%04lx", event->keycode, keysym);
 
   // convert key
   KeyID result = XDGKeyUtil::mapKeySymToKeyID(keysym);
-  LOG_VERBOSE("mapped keysym=0x%04x to keyID=%d", keysym, result);
+  LOG_VERBOSE("mapped keysym=0x%04lx to keyID=%d", keysym, result);
   return result;
 }
 

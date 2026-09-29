@@ -16,8 +16,10 @@
 #include "deskflow/KeyTypes.h"
 #include "deskflow/MouseTypes.h"
 #include "server/Config.h"
+#include "server/SwitchTwoTap.h"
 
 #include <climits>
+#include <functional>
 #include <map>
 #include <set>
 #include <utility>
@@ -263,21 +265,6 @@ private:
   // stop switch timers
   void stopSwitch();
 
-  // start two tap switch timer
-  void startSwitchTwoTap();
-
-  // arm the two tap switch timer if \p x, \p y is outside the tap zone
-  void armSwitchTwoTap(int32_t x, int32_t y);
-
-  // stop the two tap switch timer
-  void stopSwitchTwoTap();
-
-  // returns true iff the two tap switch timer is started
-  bool isSwitchTwoTapStarted() const;
-
-  // returns true iff should switch because of two tap
-  bool shouldSwitchTwoTap() const;
-
   // start delay switch timer
   void startSwitchWait(int32_t x, int32_t y);
 
@@ -326,6 +313,8 @@ private:
   void onScreensaver(bool activated);
   void onKeyDown(KeyID, KeyModifierMask, KeyButton, const std::string &, const char *screens);
   void onKeyUp(KeyID, KeyModifierMask, KeyButton, const char *screens);
+  // sends a key to the active screen, or to the named or broadcast screens
+  void relayKey(const char *screens, const std::function<void(BaseClientProxy *)> &send);
   void onKeyRepeat(KeyID, KeyModifierMask, int32_t, KeyButton, const std::string &);
   void onMouseDown(ButtonID);
   void onMouseUp(ButtonID);
@@ -395,8 +384,7 @@ private:
   double m_switchWaitDelay = 0.0;
   EventQueueTimer *m_switchWaitTimer = nullptr;
 
-  // delay for double-tap screen switching
-  double m_switchTwoTapDelay = 0.0;
+  deskflow::server::SwitchTwoTap m_switchTwoTap;
 
   // server screen
   deskflow::Screen *m_screen = nullptr;
@@ -404,7 +392,6 @@ private:
   IEventQueue *m_events = nullptr;
   size_t m_maximumClipboardSize = INT_MAX;
   ClientListener *m_clientListener = nullptr;
-  Stopwatch m_switchTwoTapTimer;
 
   // Name of screen broadcasting the keyboard events
   std::string m_keyboardBroadcastingScreens;
@@ -454,9 +441,6 @@ private:
   // common state for screen switch tests.  all tests are always
   // trying to reach the same screen in the same direction.
   Direction m_switchDir = Direction::NoDirection;
-
-  bool m_switchTwoTapEngaged = false;
-  bool m_switchTwoTapArmed = false;
 
   // relative mouse move option
   bool m_relativeMoves = false;

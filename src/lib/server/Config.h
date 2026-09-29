@@ -14,6 +14,7 @@
 #include "deskflow/OptionTypes.h"
 #include "net/NetworkAddress.h"
 #include "server/InputFilter.h"
+#include "server/ServerOptions.h"
 
 #include <iosfwd>
 #include <map>
@@ -170,7 +171,7 @@ public:
     internal_const_iterator m_i;
   };
 
-  explicit Config(IEventQueue *events);
+  explicit Config(IEventQueue *events, ServerOptions options = {});
   virtual ~Config() = default;
 
   //! @name manipulators
@@ -301,6 +302,9 @@ public:
   //! Get the server address
   const NetworkAddress &getDeskflowAddress() const;
 
+  //! Get the settings this config was built from
+  const ServerOptions &getServerOptions() const;
+
   //! Get the screen options
   /*!
   Returns all the added options for the named screen.  Returns nullptr
@@ -358,26 +362,31 @@ private:
   void readSectionLinks(ConfigReadContext &);
   void readSectionAliases(ConfigReadContext &);
 
-  InputFilter::Condition *
+  std::unique_ptr<InputFilter::Condition>
   parseCondition(const ConfigReadContext &, const std::string &condition, const std::vector<std::string> &args);
   void parseAction(
       ConfigReadContext &, const std::string &action, const std::vector<std::string> &args, InputFilter::Rule &,
       bool activate
   );
 
-  InputFilter::Action *parseKeystrokeAction(
+  std::unique_ptr<InputFilter::Action> parseKeystrokeAction(
       const ConfigReadContext &, const std::string &action, const std::vector<std::string> &args, InputFilter::Rule &,
       bool &activate
   );
-  InputFilter::Action *parseMouseButtonAction(
+  std::unique_ptr<InputFilter::Action> parseMouseButtonAction(
       const ConfigReadContext &, const std::string &action, const std::vector<std::string> &args, InputFilter::Rule &,
       bool &activate
   );
-  InputFilter::Action *parseSwitchToScreenAction(const ConfigReadContext &, const std::vector<std::string> &args);
-  InputFilter::Action *parseSwitchInDirectionAction(const ConfigReadContext &, const std::vector<std::string> &args);
-  InputFilter::Action *parseLockCursorToScreenAction(const ConfigReadContext &, const std::vector<std::string> &args);
-  InputFilter::Action *parseRestartServerAction(const ConfigReadContext &, const std::vector<std::string> &args);
-  InputFilter::Action *parseKeyboardBroadcastAction(const ConfigReadContext &, const std::vector<std::string> &args);
+  std::unique_ptr<InputFilter::Action>
+  parseSwitchToScreenAction(const ConfigReadContext &, const std::vector<std::string> &args);
+  std::unique_ptr<InputFilter::Action>
+  parseSwitchInDirectionAction(const ConfigReadContext &, const std::vector<std::string> &args);
+  std::unique_ptr<InputFilter::Action>
+  parseLockCursorToScreenAction(const ConfigReadContext &, const std::vector<std::string> &args);
+  std::unique_ptr<InputFilter::Action>
+  parseRestartServerAction(const ConfigReadContext &, const std::vector<std::string> &args);
+  std::unique_ptr<InputFilter::Action>
+  parseKeyboardBroadcastAction(const ConfigReadContext &, const std::vector<std::string> &args);
 
   void parseScreens(const ConfigReadContext &, const std::string_view &, std::set<std::string> &screens) const;
 
@@ -386,6 +395,7 @@ private:
   NameMap m_nameToCanonicalName;
   NetworkAddress m_deskflowAddress;
   ScreenOptions m_globalOptions;
+  ServerOptions m_serverOptions;
   InputFilter m_inputFilter;
   bool m_hasLockToScreenAction = false;
   IEventQueue *m_events;
@@ -413,8 +423,8 @@ public:
       const std::string &type, const std::string &line, const std::string &delim, std::string::size_type &index,
       std::string &name, ArgList &args
   ) const;
-  IPlatformScreen::KeyInfo *parseKeystroke(const std::string &keystroke) const;
-  IPlatformScreen::KeyInfo *parseKeystroke(const std::string &keystroke, const std::set<std::string> &screens) const;
+  IPlatformScreen::KeyInfo parseKeystroke(const std::string &keystroke) const;
+  IPlatformScreen::KeyInfo parseKeystroke(const std::string &keystroke, const std::set<std::string> &screens) const;
   IPlatformScreen::ButtonInfo parseMouse(const std::string &mouse) const;
   std::istream &getStream() const
   {

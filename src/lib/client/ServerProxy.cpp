@@ -725,7 +725,7 @@ void ServerProxy::setOptions()
   // parse
   OptionsList options;
   readMessage(kMsgDSetOptions + 4, &options);
-  LOG_VERBOSE("recv set options size=%d", options.size());
+  LOG_VERBOSE("recv set options size=%zu", options.size());
 
   if (options.size() % 2 != 0) {
     LOG_ERR("options are the incorrect size, can not process them");

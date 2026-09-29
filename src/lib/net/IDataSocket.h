@@ -55,4 +55,18 @@ public:
   void *getEventTarget() const override;
 
   virtual bool isFatal() const = 0;
+
+  //! The remote address of an accepted socket, empty when unknown
+  const std::string &getPeerAddress() const
+  {
+    return m_peerAddress;
+  }
+
+  void setPeerAddress(const std::string &address)
+  {
+    m_peerAddress = address;
+  }
+
+private:
+  std::string m_peerAddress;
 };

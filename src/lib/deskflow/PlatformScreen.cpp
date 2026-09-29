@@ -8,7 +8,6 @@
 
 #include "deskflow/PlatformScreen.h"
 #include "base/DirectionTypes.h"
-#include "deskflow/App.h"
 
 PlatformScreen::PlatformScreen(IEventQueue *events) : IPlatformScreen(events)
 {

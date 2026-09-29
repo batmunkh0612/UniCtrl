@@ -18,6 +18,13 @@
     </ServiceInstall>
     <ServiceControl Id="ServiceControl" Name="Deskflow" Remove="uninstall" Start="install" Stop="both"/>
     <RemoveFile Id="RmOldLog" On="install" Name="deskflow-daemon.log"/>
+    <!--
+      The daemon runs as SYSTEM and logs here, and an admin may deploy Deskflow.conf here, so users may
+      only read. The daemon re-applies this at startup (src/lib/common/FileTrust.cpp, kSystemDirSddl).
+    -->
+    <CreateFolder Directory="DESKFLOW_PROGRAMDATA">
+      <PermissionEx Sddl="D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)"/>
+    </CreateFolder>
   </CPackWiXFragment>
 
   <CPackWiXFragment Id="CM_CP_deskflow_core.exe">
@@ -26,6 +33,10 @@
   </CPackWiXFragment>
 
   <CPackWiXFragment Id="#PRODUCT">
+    <StandardDirectory Id="CommonAppDataFolder">
+      <Directory Id="DESKFLOW_PROGRAMDATA" Name="@CMAKE_PROJECT_PROPER_NAME@"/>
+    </StandardDirectory>
+
     <Property Id="VC_REDIST_INSTALLED">
       <RegistrySearch
         Id="FindVCRedist"

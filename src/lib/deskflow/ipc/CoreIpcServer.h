@@ -30,6 +30,7 @@ public:
 
 private:
   void processCommand(QLocalSocket *clientSocket, const QString &command, const QStringList &parts) override;
+  QStringList versionMismatchCommands() const override;
 #if defined(Q_OS_WIN)
   bool isClientAllowed(QLocalSocket *clientSocket) override;
 #endif

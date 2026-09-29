@@ -32,13 +32,18 @@ permissions:
   contents: read
 
 jobs:
+  images:
+    if: ${{ vars.SONAR_SCANNER_ENABLED }}
+    uses: ./.github/workflows/ci-images.yml
+
   sonar:
     # This job would fail for contributors who open PRs as the workflow runs outside of our repo
     # in this scenario. Having a var that only we set to true prevents this job from running.
     if: ${{ vars.SONAR_SCANNER_ENABLED }}
+    needs: images
 
     runs-on: ubuntu-latest
-    container: debian:trixie-slim
+    container: ${{ fromJSON(needs.images.outputs.refs)['debian:trixie-slim'] }}
     timeout-minutes: 20
 
     env:

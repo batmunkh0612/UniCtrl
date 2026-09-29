@@ -62,7 +62,10 @@ template <typename Mode> bool parseToggleMode(const std::string &arg, Mode &mode
 // Config
 //
 
-Config::Config(IEventQueue *events) : m_inputFilter(events), m_events(events)
+Config::Config(IEventQueue *events, ServerOptions options)
+    : m_serverOptions(std::move(options)),
+      m_inputFilter(events),
+      m_events(events)
 {
   // do nothing
 }
@@ -80,71 +83,43 @@ bool Config::addScreen(const std::string &name)
   // add name
   m_nameToCanonicalName.try_emplace(name, name);
 
-  const auto screen = QString::fromStdString(name);
-  // add aliases
-  const auto aliases = Settings::value(Settings::Screen::Aliases.arg(screen)).toStringList();
-  for (const auto &alias : aliases)
-    m_nameToCanonicalName.try_emplace(alias.toStdString(), name);
+  const auto &screens = m_serverOptions.screens;
+  const auto it = std::ranges::find(screens, name, &ServerOptions::Screen::name);
+  const auto screen = it != screens.end() ? *it : ServerOptions::Screen{};
+  for (const auto &alias : screen.aliases)
+    m_nameToCanonicalName.try_emplace(alias, name);
 
-  addOption(
-      name, kOptionHalfDuplexCapsLock, Settings::value(Settings::Screen::HalfDuplexCapsLock.arg(screen)).toBool()
-  );
-  addOption(name, kOptionHalfDuplexNumLock, Settings::value(Settings::Screen::HalfDuplexNumLock.arg(screen)).toBool());
-  addOption(
-      name, kOptionHalfDuplexScrollLock, Settings::value(Settings::Screen::HalfDuplexScrollLock.arg(screen)).toBool()
-  );
-  addOption(
-      name, kOptionXTestXineramaUnaware, Settings::value(Settings::Screen::XtestIsXineramaUnaware.arg(screen)).toBool()
-  );
-  addOption(
-      name, kOptionScreenSwitchCornerSize, Settings::value(Settings::Screen::SwitchCornerSize.arg(screen)).toInt()
-  );
-  addOption(name, kOptionScreenX11WeakFocus, Settings::value(Settings::Screen::WeakX11Focus.arg(screen)).toBool());
+  addOption(name, kOptionHalfDuplexCapsLock, screen.halfDuplexCapsLock);
+  addOption(name, kOptionHalfDuplexNumLock, screen.halfDuplexNumLock);
+  addOption(name, kOptionHalfDuplexScrollLock, screen.halfDuplexScrollLock);
+  addOption(name, kOptionXTestXineramaUnaware, screen.xtestXineramaUnaware);
+  addOption(name, kOptionScreenSwitchCornerSize, screen.switchCornerSize);
+  addOption(name, kOptionScreenX11WeakFocus, screen.weakX11Focus);
 
   OptionValue cornerValue = s_noCornerMask;
-  if (Settings::value(Settings::Screen::SwitchCornerTopLeft.arg(screen)).toBool()) {
+  if (screen.switchCornerTopLeft) {
     cornerValue = cornerValue | s_topLeftCornerMask;
   }
-  if (Settings::value(Settings::Screen::SwitchCornerTopRight.arg(screen)).toBool()) {
+  if (screen.switchCornerTopRight) {
     cornerValue = cornerValue | s_topRightCornerMask;
   }
-  if (Settings::value(Settings::Screen::SwitchCornerBottomLeft.arg(screen)).toBool()) {
+  if (screen.switchCornerBottomLeft) {
     cornerValue = cornerValue | s_bottomLeftCornerMask;
   }
-  if (Settings::value(Settings::Screen::SwitchCornerBottomRight.arg(screen)).toBool()) {
+  if (screen.switchCornerBottomRight) {
     cornerValue = cornerValue | s_bottomRightCornerMask;
   }
   addOption(name, kOptionScreenSwitchCorners, cornerValue);
 
-  auto altModifier = Settings::value(Settings::Screen::ModifierAlt.arg(screen)).toString();
-  if (altModifier.isEmpty())
-    altModifier = kModifierNameAlt;
-  addOption(name, kOptionModifierMapForAlt, modifierIDValueFromString(altModifier));
-
-  auto altgrModifier = Settings::value(Settings::Screen::ModifierAltGr.arg(screen)).toString();
-  if (altgrModifier.isEmpty())
-    altgrModifier = kModifierNameAltGr;
-  addOption(name, kOptionModifierMapForAltGr, modifierIDValueFromString(altgrModifier));
-
-  auto ctrlModifier = Settings::value(Settings::Screen::ModifierCtrl.arg(screen)).toString();
-  if (ctrlModifier.isEmpty())
-    ctrlModifier = kModifierNameCtrl;
-  addOption(name, kOptionModifierMapForControl, modifierIDValueFromString(ctrlModifier));
-
-  auto metaModifier = Settings::value(Settings::Screen::ModifierMeta.arg(screen)).toString();
-  if (metaModifier.isEmpty())
-    metaModifier = kModifierNameMeta;
-  addOption(name, kOptionModifierMapForMeta, modifierIDValueFromString(metaModifier));
-
-  auto shiftModifier = Settings::value(Settings::Screen::ModifierShift.arg(screen)).toString();
-  if (shiftModifier.isEmpty())
-    shiftModifier = kModifierNameShift;
-  addOption(name, kOptionModifierMapForShift, modifierIDValueFromString(shiftModifier));
-
-  auto superModifier = Settings::value(Settings::Screen::ModifierSuper.arg(screen)).toString();
-  if (superModifier.isEmpty())
-    superModifier = kModifierNameSuper;
-  addOption(name, kOptionModifierMapForSuper, modifierIDValueFromString(superModifier));
+  const auto modifier = [](const std::string &value, const char *fallback) {
+    return modifierIDValueFromString(value.empty() ? QString(fallback) : QString::fromStdString(value));
+  };
+  addOption(name, kOptionModifierMapForAlt, modifier(screen.modifierAlt, kModifierNameAlt));
+  addOption(name, kOptionModifierMapForAltGr, modifier(screen.modifierAltGr, kModifierNameAltGr));
+  addOption(name, kOptionModifierMapForControl, modifier(screen.modifierCtrl, kModifierNameCtrl));
+  addOption(name, kOptionModifierMapForMeta, modifier(screen.modifierMeta, kModifierNameMeta));
+  addOption(name, kOptionModifierMapForShift, modifier(screen.modifierShift, kModifierNameShift));
+  addOption(name, kOptionModifierMapForSuper, modifier(screen.modifierSuper, kModifierNameSuper));
 
   return true;
 }
@@ -357,6 +332,11 @@ const NetworkAddress &Config::getDeskflowAddress() const
   return m_deskflowAddress;
 }
 
+const ServerOptions &Config::getServerOptions() const
+{
+  return m_serverOptions;
+}
+
 const Config::ScreenOptions *Config::getOptions(const std::string &name) const
 {
   // find options
@@ -431,12 +411,11 @@ bool Config::operator==(const Config &x) const
 
 void Config::read(ConfigReadContext &context)
 {
-  Config tmp(m_events);
-  const auto screens = Settings::knownScreens();
-  for (const auto &screen : screens) {
-    if (screen.isEmpty())
+  Config tmp(m_events, m_serverOptions);
+  for (const auto &screen : m_serverOptions.screens) {
+    if (screen.name.empty())
       continue;
-    const auto screenName = screen.toStdString();
+    const auto &screenName = screen.name;
 
     if (!isValidScreenName(screenName)) {
       throw ServerConfigReadException(context, "invalid screen name \"%{1}\"", screenName);
@@ -521,31 +500,28 @@ void Config::readSection(ConfigReadContext &s)
 
 void Config::readSectionOptions(ConfigReadContext &s)
 {
-  if (Settings::value(Settings::Server::EnableHeartbeat).toBool()) {
-    addOption("", kOptionHeartbeat, Settings::value(Settings::Server::Heartbeat).toInt());
+  const auto &options = m_serverOptions;
+  if (options.heartbeatMs) {
+    addOption("", kOptionHeartbeat, *options.heartbeatMs);
+  }
+  if (options.switchDelayMs) {
+    addOption("", kOptionScreenSwitchDelay, *options.switchDelayMs);
+  }
+  if (options.switchDoubleTapMs) {
+    addOption("", kOptionScreenSwitchTwoTap, *options.switchDoubleTapMs);
   }
 
-  if (Settings::value(Settings::Server::EnableSwitchDelay).toBool()) {
-    addOption("", kOptionScreenSwitchDelay, Settings::value(Settings::Server::SwitchDelay).toInt());
-  }
+  addOption("", kOptionDefaultLockToScreenState, options.defaultLockToScreenState);
+  addOption("", kOptionDisableLockToScreen, options.disableLockToScreen);
+  addOption("", kOptionRelativeMouseMoves, options.relativeMouseMoves);
+  addOption("", kOptionWin32KeepForeground, options.win32KeepForeground);
+  addOption("", kOptionClipboardSharing, options.clipboardSharing);
+  addOption("", kOptionClipboardSharingSize, options.clipboardSizeMiB * 1024);
 
-  if (Settings::value(Settings::Server::EnableSwitchDoubleTap).toBool()) {
-    addOption("", kOptionScreenSwitchTwoTap, Settings::value(Settings::Server::SwitchDoubleTap).toInt());
-  }
-
-  addOption(
-      "", kOptionDefaultLockToScreenState, Settings::value(Settings::Server::DefaultLockToComputerState).toBool()
-  );
-  addOption("", kOptionDisableLockToScreen, Settings::value(Settings::Server::DisableLockToComputer).toBool());
-  addOption("", kOptionRelativeMouseMoves, Settings::value(Settings::Server::RelativeMouseMoves).toBool());
-  addOption("", kOptionWin32KeepForeground, Settings::value(Settings::Server::Win32KeepForeground).toBool());
-  addOption("", kOptionClipboardSharing, Settings::value(Settings::Server::EnableClipboard).toBool());
-  addOption("", kOptionClipboardSharingSize, Settings::value(Settings::Server::ClipboardSize).toUInt() * 1024);
-
-  if (const auto address = Settings::value(Settings::Core::Interface).toString(); !address.isEmpty()) {
-    m_deskflowAddress = NetworkAddress(address.toStdString(), Settings::value(Settings::Core::Port).toInt());
+  if (!options.listenInterface.empty()) {
+    m_deskflowAddress = NetworkAddress(options.listenInterface, options.port);
   } else {
-    m_deskflowAddress = NetworkAddress(Settings::value(Settings::Core::Port).toInt());
+    m_deskflowAddress = NetworkAddress(options.port);
   }
   try {
     m_deskflowAddress.resolve();
@@ -610,7 +586,7 @@ void Config::readSectionOptions(ConfigReadContext &s)
     }
 
     // add rule
-    m_inputFilter.addFilterRule(rule);
+    m_inputFilter.addFilterRule(std::move(rule));
   }
   throw ServerConfigReadException(s, "unexpected end of options section");
 }
@@ -702,7 +678,7 @@ void Config::readSectionAliases(ConfigReadContext &s)
   throw ServerConfigReadException(s, "unexpected end of aliases section");
 }
 
-InputFilter::Condition *
+std::unique_ptr<InputFilter::Condition>
 Config::parseCondition(const ConfigReadContext &s, const std::string &name, const std::vector<std::string> &args)
 {
   if (name == "keystroke") {
@@ -710,9 +686,9 @@ Config::parseCondition(const ConfigReadContext &s, const std::string &name, cons
       throw ServerConfigReadException(s, "syntax for condition: keystroke(modifiers+key)");
     }
 
-    IPlatformScreen::KeyInfo *keyInfo = s.parseKeystroke(args[0]);
+    const auto keyInfo = s.parseKeystroke(args[0]);
 
-    return new InputFilter::KeystrokeCondition(m_events, keyInfo);
+    return std::make_unique<InputFilter::KeystrokeCondition>(m_events, keyInfo.m_key, keyInfo.m_mask);
   }
 
   if (name == "mousebutton") {
@@ -722,7 +698,7 @@ Config::parseCondition(const ConfigReadContext &s, const std::string &name, cons
 
     auto mouseInfo = s.parseMouse(args[0]);
 
-    return new InputFilter::MouseButtonCondition(m_events, mouseInfo);
+    return std::make_unique<InputFilter::MouseButtonCondition>(m_events, mouseInfo);
   }
 
   if (name == "connect") {
@@ -737,7 +713,7 @@ Config::parseCondition(const ConfigReadContext &s, const std::string &name, cons
       throw ServerConfigReadException(s, "unknown screen name \"%{1}\" in connect", screen);
     }
 
-    return new InputFilter::ScreenConnectedCondition(m_events, screen);
+    return std::make_unique<InputFilter::ScreenConnectedCondition>(m_events, screen);
   }
 
   throw ServerConfigReadException(s, "unknown argument \"%{1}\"", name);
@@ -748,7 +724,7 @@ void Config::parseAction(
     bool activate
 )
 {
-  InputFilter::Action *action;
+  std::unique_ptr<InputFilter::Action> action;
   if (name == "keystroke" || name == "keyDown" || name == "keyUp") {
     action = parseKeystrokeAction(s, name, args, rule, activate);
   } else if (name == "mousebutton" || name == "mouseDown" || name == "mouseUp") {
@@ -761,7 +737,7 @@ void Config::parseAction(
     if (!args.empty()) {
       throw ServerConfigReadException(s, "syntax for action: switchToNextScreen");
     }
-    action = new InputFilter::SwitchToNextScreenAction(m_events);
+    action = std::make_unique<InputFilter::SwitchToNextScreenAction>(m_events);
   } else if (name == "lockCursorToScreen") {
     action = parseLockCursorToScreenAction(s, args);
   } else if (name == "restartServer") {
@@ -772,10 +748,10 @@ void Config::parseAction(
     throw ServerConfigReadException(s, "unknown action argument \"%{1}\"", name);
   }
 
-  rule.adoptAction(action, activate);
+  rule.adoptAction(std::move(action), activate);
 }
 
-InputFilter::Action *Config::parseKeystrokeAction(
+std::unique_ptr<InputFilter::Action> Config::parseKeystrokeAction(
     const ConfigReadContext &s, const std::string &name, const std::vector<std::string> &args, InputFilter::Rule &rule,
     bool &activate
 )
@@ -788,18 +764,18 @@ InputFilter::Action *Config::parseKeystrokeAction(
   if (args.size() == 2) {
     parseScreens(s, args[1], screens);
   }
-  IPlatformScreen::KeyInfo *keyInfo = s.parseKeystroke(args[0], screens);
+  const auto keyInfo = s.parseKeystroke(args[0], screens);
 
   if (name == "keystroke") {
     // press on activation, release on deactivation
-    rule.adoptAction(new InputFilter::KeystrokeAction(m_events, IKeyState::KeyInfo::alloc(*keyInfo), true), true);
+    rule.adoptAction(std::make_unique<InputFilter::KeystrokeAction>(m_events, keyInfo, true), true);
     activate = false;
-    return new InputFilter::KeystrokeAction(m_events, keyInfo, false);
+    return std::make_unique<InputFilter::KeystrokeAction>(m_events, keyInfo, false);
   }
-  return new InputFilter::KeystrokeAction(m_events, keyInfo, name == "keyDown");
+  return std::make_unique<InputFilter::KeystrokeAction>(m_events, keyInfo, name == "keyDown");
 }
 
-InputFilter::Action *Config::parseMouseButtonAction(
+std::unique_ptr<InputFilter::Action> Config::parseMouseButtonAction(
     const ConfigReadContext &s, const std::string &name, const std::vector<std::string> &args, InputFilter::Rule &rule,
     bool &activate
 )
@@ -812,14 +788,15 @@ InputFilter::Action *Config::parseMouseButtonAction(
 
   if (name == "mousebutton") {
     // press on activation, release on deactivation
-    rule.adoptAction(new InputFilter::MouseButtonAction(m_events, mouseInfo, true), true);
+    rule.adoptAction(std::make_unique<InputFilter::MouseButtonAction>(m_events, mouseInfo, true), true);
     activate = false;
-    return new InputFilter::MouseButtonAction(m_events, mouseInfo, false);
+    return std::make_unique<InputFilter::MouseButtonAction>(m_events, mouseInfo, false);
   }
-  return new InputFilter::MouseButtonAction(m_events, mouseInfo, name == "mouseDown");
+  return std::make_unique<InputFilter::MouseButtonAction>(m_events, mouseInfo, name == "mouseDown");
 }
 
-InputFilter::Action *Config::parseSwitchToScreenAction(const ConfigReadContext &s, const std::vector<std::string> &args)
+std::unique_ptr<InputFilter::Action>
+Config::parseSwitchToScreenAction(const ConfigReadContext &s, const std::vector<std::string> &args)
 {
   if (args.size() != 1) {
     throw ServerConfigReadException(s, "syntax for action: switchToScreen(name)");
@@ -832,10 +809,10 @@ InputFilter::Action *Config::parseSwitchToScreenAction(const ConfigReadContext &
     throw ServerConfigReadException(s, "unknown screen name in switchToScreen");
   }
 
-  return new InputFilter::SwitchToScreenAction(m_events, screen);
+  return std::make_unique<InputFilter::SwitchToScreenAction>(m_events, screen);
 }
 
-InputFilter::Action *
+std::unique_ptr<InputFilter::Action>
 Config::parseSwitchInDirectionAction(const ConfigReadContext &s, const std::vector<std::string> &args)
 {
   if (args.size() != 1) {
@@ -847,10 +824,10 @@ Config::parseSwitchInDirectionAction(const ConfigReadContext &s, const std::vect
     throw ServerConfigReadException(s, "unknown direction \"%{1}\" in switchToScreen", args[0]);
   }
 
-  return new InputFilter::SwitchInDirectionAction(m_events, direction);
+  return std::make_unique<InputFilter::SwitchInDirectionAction>(m_events, direction);
 }
 
-InputFilter::Action *
+std::unique_ptr<InputFilter::Action>
 Config::parseLockCursorToScreenAction(const ConfigReadContext &s, const std::vector<std::string> &args)
 {
   using Action = InputFilter::LockCursorToScreenAction;
@@ -868,10 +845,11 @@ Config::parseLockCursorToScreenAction(const ConfigReadContext &s, const std::vec
     m_hasLockToScreenAction = true;
   }
 
-  return new Action(m_events, mode);
+  return std::make_unique<Action>(m_events, mode);
 }
 
-InputFilter::Action *Config::parseRestartServerAction(const ConfigReadContext &s, const std::vector<std::string> &args)
+std::unique_ptr<InputFilter::Action>
+Config::parseRestartServerAction(const ConfigReadContext &s, const std::vector<std::string> &args)
 {
   if (args.size() > 1) {
     throw ServerConfigReadException(s, "syntax for action: restartServer([{{restart}}])");
@@ -880,10 +858,10 @@ InputFilter::Action *Config::parseRestartServerAction(const ConfigReadContext &s
     throw ServerConfigReadException(s, "syntax for action: restartServer([{restart}])");
   }
 
-  return new InputFilter::RestartServer(m_events, InputFilter::RestartServer::restart);
+  return std::make_unique<InputFilter::RestartServer>(m_events, InputFilter::RestartServer::restart);
 }
 
-InputFilter::Action *
+std::unique_ptr<InputFilter::Action>
 Config::parseKeyboardBroadcastAction(const ConfigReadContext &s, const std::vector<std::string> &args)
 {
   using Action = InputFilter::KeyboardBroadcastAction;
@@ -901,7 +879,7 @@ Config::parseKeyboardBroadcastAction(const ConfigReadContext &s, const std::vect
     parseScreens(s, args[1], screens);
   }
 
-  return new Action(m_events, mode, screens);
+  return std::make_unique<Action>(m_events, mode, screens);
 }
 
 void Config::parseScreens(const ConfigReadContext &c, const std::string_view &s, std::set<std::string> &screens) const
@@ -1196,7 +1174,7 @@ bool ConfigReadContext::readLine(std::string &line)
     if (!line.empty()) {
       // make sure there are no invalid characters
       for (i = 0; i < line.length(); ++i) {
-        if (!isgraph(line[i]) && line[i] != ' ' && line[i] != '\t') {
+        if (!isgraph(static_cast<unsigned char>(line[i])) && line[i] != ' ' && line[i] != '\t') {
           throw ServerConfigReadException(*this, "invalid character %{1}", deskflow::string::sprintf("%#2x", line[i]));
         }
       }
@@ -1350,12 +1328,12 @@ void ConfigReadContext::parseNameWithArgs(
   return;
 }
 
-IPlatformScreen::KeyInfo *ConfigReadContext::parseKeystroke(const std::string &keystroke) const
+IPlatformScreen::KeyInfo ConfigReadContext::parseKeystroke(const std::string &keystroke) const
 {
   return parseKeystroke(keystroke, std::set<std::string>());
 }
 
-IPlatformScreen::KeyInfo *
+IPlatformScreen::KeyInfo
 ConfigReadContext::parseKeystroke(const std::string &keystroke, const std::set<std::string> &screens) const
 {
   std::string s = keystroke;
@@ -1374,7 +1352,13 @@ ConfigReadContext::parseKeystroke(const std::string &keystroke, const std::set<s
     throw ServerConfigReadException(*this, "missing key and/or modifiers in keystroke");
   }
 
-  return IPlatformScreen::KeyInfo::alloc(key, mask, 0, 0, screens);
+  IPlatformScreen::KeyInfo info;
+  info.m_key = key;
+  info.m_mask = mask;
+  info.m_button = 0;
+  info.m_count = 0;
+  info.m_screens = IPlatformScreen::KeyInfo::join(screens);
+  return info;
 }
 
 IPlatformScreen::ButtonInfo ConfigReadContext::parseMouse(const std::string &mouse) const

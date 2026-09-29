@@ -29,12 +29,6 @@ SocketMultiplexer::SocketMultiplexer()
       m_jobListLock(std::make_unique<CondVar<bool>>(m_mutex.get(), false)),
       m_jobListLockLocked(std::make_unique<CondVar<bool>>(m_mutex.get(), false))
 {
-  // this pointer just has to be unique and not nullptr.  it will
-  // never be dereferenced.  it's used to identify cursor nodes
-  // in the jobs list.
-  // TODO: Remove this evilness
-  m_cursorMark = reinterpret_cast<ISocketMultiplexerJob *>(this);
-
   // start thread
   m_thread = std::make_unique<Thread>(new TMethodJob<SocketMultiplexer>(this, &SocketMultiplexer::serviceThread));
 }
@@ -65,6 +59,8 @@ void SocketMultiplexer::removeSocket(ISocket *socket)
 void SocketMultiplexer::updateSocket(ISocket *socket, const std::function<ISocketMultiplexerJob *()> &makeJob)
 {
   assert(socket != nullptr);
+  // the service thread holds the job list while it runs jobs, so a job must never get here
+  assert(*m_thread != Thread::getCurrentThread());
 
   // prevent other threads from locking the job list
   lockJobListLock();
@@ -125,10 +121,8 @@ void SocketMultiplexer::updateSocket(ISocket *socket, const std::function<ISocke
       pfds.clear();
       pfds.reserve(m_socketJobMap.size());
 
-      JobCursor cursor = newCursor();
-      JobCursor jobCursor = nextCursor(cursor);
-      while (jobCursor != m_socketJobs.end()) {
-        if (const ISocketMultiplexerJob *job = *jobCursor; job) {
+      for (const ISocketMultiplexerJob *job : m_socketJobs) {
+        if (job != nullptr) {
           pfd.m_socket = job->getSocket();
           pfd.m_events = 0;
           if (job->isReadable()) {
@@ -139,9 +133,7 @@ void SocketMultiplexer::updateSocket(ISocket *socket, const std::function<ISocke
           }
           pfds.push_back(pfd);
         }
-        jobCursor = nextCursor(cursor);
       }
-      deleteCursor(cursor);
     }
 
     int status;
@@ -160,10 +152,9 @@ void SocketMultiplexer::updateSocket(ISocket *socket, const std::function<ISocke
     if (status != 0) {
       // iterate over socket jobs, invoking each and saving the
       // new job.
+      // no other thread can edit the list while we hold it, so plain iteration is safe
       uint32_t i = 0;
-      JobCursor cursor = newCursor();
-      JobCursor jobCursor = nextCursor(cursor);
-      while (i < pfds.size() && jobCursor != m_socketJobs.end()) {
+      for (auto jobCursor = m_socketJobs.begin(); i < pfds.size() && jobCursor != m_socketJobs.end(); ++jobCursor) {
         if (*jobCursor != nullptr) {
           // get poll state
           unsigned short revents = pfds[i].m_revents;
@@ -184,11 +175,7 @@ void SocketMultiplexer::updateSocket(ISocket *socket, const std::function<ISocke
           }
           ++i;
         }
-
-        // next job
-        jobCursor = nextCursor(cursor);
       }
-      deleteCursor(cursor);
     }
 
     // delete any removed socket jobs
@@ -205,36 +192,6 @@ void SocketMultiplexer::updateSocket(ISocket *socket, const std::function<ISocke
     // unlock the job list
     unlockJobList();
   }
-}
-
-SocketMultiplexer::JobCursor SocketMultiplexer::newCursor()
-{
-  Lock lock(m_mutex.get());
-  return m_socketJobs.insert(m_socketJobs.begin(), m_cursorMark);
-}
-
-SocketMultiplexer::JobCursor SocketMultiplexer::nextCursor(JobCursor cursor)
-{
-  Lock lock(m_mutex.get());
-  auto j = m_socketJobs.end();
-  JobCursor i = cursor;
-  while (++i != m_socketJobs.end()) {
-    if (*i != m_cursorMark) {
-      // found a real job (as opposed to a cursor)
-      j = i;
-
-      // move our cursor just past the job
-      m_socketJobs.splice(++i, m_socketJobs, cursor);
-      break;
-    }
-  }
-  return j;
-}
-
-void SocketMultiplexer::deleteCursor(JobCursor cursor)
-{
-  Lock lock(m_mutex.get());
-  m_socketJobs.erase(cursor);
 }
 
 void SocketMultiplexer::lockJobListLock()

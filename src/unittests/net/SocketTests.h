@@ -16,6 +16,9 @@ private Q_SLOTS:
   void initTestCase();
   void unblockPollSocket_beforeFirstPoll_wakesThread();
   void flush_peerNotReading_returns();
+  void write_peerStopsReading_dropsConnection();
+  void write_beyondCapToReadingPeer_isKept();
+  void serviceConnected_readError_disconnects();
   void acceptedSocket_notPolledUntilJobStarts();
   void sharedContext_reusedUntilCertChanges();
   void socketMultiplexer_destroyed_closesUnblockPipe();

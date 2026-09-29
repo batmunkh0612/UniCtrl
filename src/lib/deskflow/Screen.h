@@ -15,6 +15,7 @@
 
 #include <functional>
 #include <memory>
+#include <set>
 #include <string>
 
 class IClipboard;
@@ -315,6 +316,9 @@ private:
 
   // true if we're faking input on a primary screen
   bool m_fakeInput = false;
+
+  // buttons faked down on this secondary screen, released on leave
+  std::set<ButtonID> m_pressedButtons;
 
   IEventQueue *m_events = nullptr;
 };

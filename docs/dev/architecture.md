@@ -25,7 +25,7 @@ CMake target links exactly the components in the "Depends on" column. The graph 
 | 4 | `domain` | `lib/deskflow/` | `io` | Protocol, key maps and key state, clipboard, `Screen`, `IPlatformScreen`, `AppUtil`. |
 | 5 | `server` | `lib/server/` | `domain` `net` | Server state machine and client proxies. |
 | 5 | `client` | `lib/client/` | `domain` `net` | Client state machine and server proxies. |
-| 5 | `platform` | `lib/platform/` | `domain` | `IPlatformScreen` per OS: X11, libei/portal, macOS, Windows. |
+| 5 | `platform` | `lib/platform/` | `domain` | `IPlatformScreen` per OS: X11, libei/portal, macOS, Windows; the X11 keyboard-layout lookup (`XkbLayoutsParser`). |
 | 6 | `app` | `lib/deskflow/App.` `lib/deskflow/ServerApp.` `lib/deskflow/ClientApp.` `lib/deskflow/ipc/` `lib/deskflow/unix/AppUtilUnix.` `lib/deskflow/win32/AppUtilWindows.` | `server` `client` `platform` | Process wiring: create a platform screen, run the server or client, IPC servers. |
 | 6 | `gui` | `lib/gui/` | `net` | Qt Widgets UI, IPC clients. |
 | 7 | `deskflow-core` | `apps/deskflow-core/` | `app` | Executable. |
@@ -84,10 +84,6 @@ These includes cross the layering and are allowed file by file.
 | `lib/arch/win32/ArchNetworkWinsock.cpp` | `base/Log.h` | As above. |
 | `lib/platform/MSWindowsScreen.cpp` | `deskflow/App.h` | Calls `AppUtilWindows::instance()` (`app`) for the current keyboard layout, so `platform` needs a symbol from `app`, which comes before it on the link line. MSVC's linker resolves that; GNU ld (MinGW) would not. Move that query into `platform`. |
 | `lib/platform/MSWindowsDesks.cpp` | `deskflow/win32/AppUtilWindows.h` | As above. |
-| `lib/deskflow/PlatformScreen.cpp` | `deskflow/App.h` | Stale include: nothing from `App` is used, so there is no link dependency. `App.h` pulls in more `app` and `net` headers (`net/SocketMultiplexer.h`, `deskflow/unix/AppUtilUnix.h`), which is harmless for the same reason. Delete it. |
-| `lib/platform/EiScreen.cpp` | `deskflow/App.h` | As above. |
-| `lib/platform/XWindowsScreen.cpp` | `deskflow/App.h` | As above. |
-| `lib/platform/MSWindowsWatchdog.cpp` | `deskflow/App.h` | As above. |
 <!-- layering:exceptions:end -->
 
 ## Legacy threading versus Qt
@@ -112,6 +108,14 @@ portals, or the macOS event tap). `Settings` is shared by all of them and serial
 internally; objects that own a `QLocalSocket` must be used from their own thread, which is why
 `CoreIpcServer::sendStatus` queues onto the IPC server's thread.
 
+`Settings` is read by the app layer and passed down, not read by the libraries below it. The app
+builds a plain options struct from `Settings` and hands it to the objects that need it; tests and
+fuzzers fill the struct directly instead of writing a settings file. The server library follows
+this: `ServerApp` builds a `server::ServerOptions` (known screens and their per-screen settings,
+global server options, listen address, protocol) and passes it to `Config`, and `Server` reads the
+protocol from its `Config`. New code in `server`, `client`, `platform`, `net` and `domain` takes its
+settings the same way; the remaining `Settings::` calls in those layers are to be moved over.
+
 ## Processes and IPC
 
 ```
@@ -128,19 +132,28 @@ internally; objects that own a `QLocalSocket` must be used from their own thread
   clients from `deskflow::gui::ipc::IpcClient` (`src/lib/gui/ipc`).
 - **Handshake.** On connect a client sends `hello=<version>+<git sha>`; the server answers
   `hello=<same id>` (then replays state messages queued while no client was connected) or
-  `versionMismatch=<its id>`, which the client treats as fatal. `noop` answers `ok`; `bye` is
-  broadcast when a server stops. Messages containing a line break are never sent.
+  `versionMismatch=<its id>`, which the client treats as fatal. The server enforces it: until a
+  matching hello it answers every command but `noop` with `error=hello required`, it broadcasts
+  only to clients that completed the handshake (`bye` goes to all), and after a mismatch it
+  disconnects the client (the core still accepts `stop`, so a GUI of another version can replace it). `noop` answers
+  `ok`; `bye` is broadcast when a server stops. Messages containing a line break are never sent.
 - **Core IPC** (`CoreIpcServer`, name from `deskflow::ipc::coreServerName()`). The GUI launches
   the core with `QProcess` in desktop mode, then connects to learn its state. The core pushes
   `connectionState`, `connectedClients`, `connectionRefused`, `peerFingerprint`,
   `unrecognisedClient`, `secureSocket`, `retryIn` and `missingKeyboardLayouts` (reported through
   `deskflow::reportStatus`, see the layering rules); the GUI may send `stop`. On Unix the socket lives in a
-  directory only the current user can access; on Windows a client must be an administrator or in
-  the core's session.
+  directory only the current user can access. On Windows the pipe is open to all users only when
+  the core runs as SYSTEM, a client must be an elevated administrator or in the core's session, and
+  the GUI refuses a pipe server in another session or owned by anyone but its own user or SYSTEM.
 - **Daemon IPC** (`DaemonIpcServer`, `kDaemonIpcName`, Windows service mode only). The GUI sends
   `logLevel`, `configFile`, `start`, `stop`, `logPath` and `clearSettings`. The daemon starts the
-  core in the active user session; `logPath` returns the daemon's log file, which the GUI tails. A non-administrator client
-  must have a known user SID, and its config file is tied to that user.
+  core in the active user session; `logPath` returns the daemon's log file, which the GUI tails. Its
+  security decisions (who may connect or send commands, which config paths are accepted, owner
+  binding, boot re-apply, elevation) are in `deskflow::core::ipc::policy` (`DaemonPolicy.h`) and
+  unit tested; the Windows code only gathers the caller's facts. A non-administrator client must
+  have a known user SID, and its config file is tied to that user. Only an elevated administrator
+  (Administrators enabled in its own token, so not a UAC-filtered admin) can have the core elevated;
+  otherwise the core starts unelevated and the GUI is told why (`elevationRefused=<reason>`).
 - **Configuration** is not sent over IPC. The GUI writes the settings file and the core reads it:
   in desktop mode the core finds the same default file, in service mode the GUI sends its path
   with `configFile` and the daemon passes it to `deskflow-core <server|client> --settings <file>`.

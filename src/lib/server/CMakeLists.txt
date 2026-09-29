@@ -38,6 +38,9 @@ add_library(server STATIC
   PrimaryClient.h
   Server.cpp
   Server.h
+  ServerOptions.h
+  SwitchTwoTap.cpp
+  SwitchTwoTap.h
 )
 
 target_link_libraries(server PUBLIC domain net)

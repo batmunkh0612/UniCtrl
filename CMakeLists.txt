@@ -238,6 +238,13 @@ endif()
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)
   # Interface overrides (IScreen, IClient, platform backends) routinely ignore parameters
   add_compile_options(-Wall -Wextra -Wno-unused-parameter)
+elseif(MSVC)
+  # CMP0092 dropped CMake's implicit /W3, which left MSVC at /W1.
+  # Narrowing (C4244/C4267) is off to match GCC/Clang, which don't enable -Wconversion;
+  # C4062 (enumerator not handled in switch) is -Wswitch's counterpart.
+  # Language-guarded so the flags never reach rc.exe.
+  # ponytail: /W3 not /W4, raise it once a Windows build is warning-clean at /W4
+  add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:/W3;/wd4244;/wd4267;/w34062>")
 endif()
 
 set(ENABLE_SANITIZERS "" CACHE STRING "Sanitizers to build with, e.g. \"address;undefined\" or \"thread\" (GCC/Clang)")

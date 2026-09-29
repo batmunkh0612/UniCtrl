@@ -19,7 +19,6 @@ public:
   explicit AppUtilUnix(const IEventQueue *);
   ~AppUtilUnix() override = default;
 
-  int run() override;
   std::vector<std::string> getKeyboardLayoutList() override;
   std::string getCurrentLanguageCode() override;
 };

@@ -56,14 +56,11 @@ public:
   //! Close a key
   static void closeKey(HKEY);
 
-  //! Delete a key (which should have no subkeys)
-  static void deleteKey(HKEY parent, const TCHAR *name);
-
   //! Get type of value
   static EValueType typeOfValue(HKEY key, const TCHAR *name);
 
   //! Set a string value in the registry
-  static void setValue(HKEY key, const TCHAR *name, const std::string &value);
+  static void setValue(HKEY key, const TCHAR *name, const std::wstring &value);
 
   //! Set a DWORD value in the registry
   static void setValue(HKEY key, const TCHAR *name, DWORD value);
@@ -101,9 +98,6 @@ public:
   //! Saves the window instance for later use.
   static void setInstanceWin32(HINSTANCE instance);
 
-  //! Get the name of the active input desktop.
-  static std::wstring getActiveDesktopName();
-
   //! Returns true if the process is running with elevated privileges (i.e. as admin).
   static bool isProcessElevated();
 
@@ -113,9 +107,6 @@ private:
 
   //! Open and return a registry key, closing the parent key
   static HKEY openKey(HKEY parent, const TCHAR *const *keyPath, bool create);
-
-  //! Read a string value from the registry
-  static std::wstring readBinaryOrString(HKEY, const TCHAR *name, DWORD type);
 
   //! Set thread busy state
   static void setThreadExecutionState(DWORD);

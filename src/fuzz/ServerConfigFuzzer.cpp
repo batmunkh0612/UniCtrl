@@ -9,11 +9,7 @@
 
 #include "FuzzSupport.h"
 
-#include "common/Settings.h"
 #include "server/Config.h"
-
-#include <QCoreApplication>
-#include <QTemporaryDir>
 
 #include <sstream>
 
@@ -22,24 +18,18 @@ using deskflow::server::ServerConfigReadException;
 
 namespace {
 
-void initSettings()
+// screens the config can refer to, as the GUI would have saved them
+deskflow::server::ServerOptions knownScreens()
 {
-  static int argc = 1;
-  static char name[] = "ServerConfigFuzzer";
-  static char *argv[] = {name, nullptr};
-  static QCoreApplication app(argc, argv);
-  // private settings, so the fuzzer never reads or writes the user's
-  static QTemporaryDir dir;
-  qputenv("XDG_CONFIG_HOME", dir.path().toLocal8Bit());
-  qputenv("XDG_STATE_HOME", dir.path().toLocal8Bit());
-  Settings::setSettingsFile(dir.filePath(QStringLiteral("Deskflow.conf")));
-  Settings::setStateFile(dir.filePath(QStringLiteral("Deskflow.state")));
-  // screens the config can refer to, as the GUI would have saved them
-  for (const auto *screen : {"alpha", "beta", "gamma"}) {
-    Settings::setValue(Settings::Screen::Name.arg(screen), screen);
+  deskflow::server::ServerOptions options;
+  for (const auto *name : {"alpha", "beta", "gamma"}) {
+    options.screens.emplace_back().name = name;
   }
-  Settings::setValue(Settings::Screen::Aliases.arg("beta"), QStringList{"b1"});
+  options.screens[1].aliases = {"b1"};
+  return options;
 }
+
+const auto kKnownScreens = knownScreens();
 
 bool parse(Config &config, const std::string &text)
 {
@@ -63,25 +53,20 @@ std::string write(const Config &config)
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
-  static const bool init = [] {
-    deskflow::fuzz::initArchAndLog();
-    initSettings();
-    return true;
-  }();
-  (void)init;
+  deskflow::fuzz::initArchAndLog();
 
-  Config config(nullptr);
+  Config config(nullptr, kKnownScreens);
   if (!parse(config, std::string(reinterpret_cast<const char *>(data), size))) {
     return 0;
   }
 
-  // The listen address comes from the settings, and only with an options section, which writing
+  // The listen address comes from the options, and only with an options section, which writing
   // always adds; so the round trip must hold from the first written text on.
   const auto written = write(config);
-  Config reread(nullptr);
+  Config reread(nullptr, kKnownScreens);
   deskflow::fuzz::check(parse(reread, written), "a written config does not parse");
   const auto rewritten = write(reread);
-  Config again(nullptr);
+  Config again(nullptr, kKnownScreens);
   deskflow::fuzz::check(parse(again, rewritten), "a rewritten config does not parse");
   deskflow::fuzz::check(again == reread && write(again) == rewritten, "a written config parses differently");
   return 0;

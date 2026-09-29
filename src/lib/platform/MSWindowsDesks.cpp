@@ -21,6 +21,8 @@
 #include "platform/MSWindowsHook.h"
 #include "platform/MSWindowsScreen.h"
 
+#include <QString>
+
 #include <malloc.h>
 
 // <unused>; <unused>
@@ -287,7 +289,8 @@ void MSWindowsDesks::saveRelativeRestorePosition(Desk *desk) const
   POINT pos{0, 0};
   if (!GetCursorPos(&pos)) {
     LOG_DEBUG(
-        "could not save relative restore position on desk \"%ls\", error: %lu", desk->m_name.c_str(), GetLastError()
+        "could not save relative restore position on desk \"%s\", error: %lu",
+        qUtf8Printable(QString::fromStdWString(desk->m_name)), GetLastError()
     );
     return;
   }
@@ -296,8 +299,8 @@ void MSWindowsDesks::saveRelativeRestorePosition(Desk *desk) const
   desk->m_relativeRestoreY = pos.y;
   desk->m_hasRelativeRestorePosition = true;
   LOG_VERBOSE(
-      "saved relative restore position on desk \"%ls\": %+d,%+d", desk->m_name.c_str(), desk->m_relativeRestoreX,
-      desk->m_relativeRestoreY
+      "saved relative restore position on desk \"%s\": %+d,%+d", qUtf8Printable(QString::fromStdWString(desk->m_name)),
+      desk->m_relativeRestoreX, desk->m_relativeRestoreY
   );
 }
 
@@ -308,8 +311,8 @@ bool MSWindowsDesks::restoreRelativeCursorPosition(Desk *desk) const
   }
 
   LOG_VERBOSE(
-      "restoring relative cursor position on desk \"%ls\": %+d,%+d", desk->m_name.c_str(), desk->m_relativeRestoreX,
-      desk->m_relativeRestoreY
+      "restoring relative cursor position on desk \"%s\": %+d,%+d",
+      qUtf8Printable(QString::fromStdWString(desk->m_name)), desk->m_relativeRestoreX, desk->m_relativeRestoreY
   );
   deskMouseMove(desk->m_relativeRestoreX, desk->m_relativeRestoreY);
   return true;
@@ -629,10 +632,13 @@ void MSWindowsDesks::deskThread(const void *vdesk)
     // create a window.  we use this window to hide the cursor.
     try {
       desk->m_window = createWindow(m_deskClass, L"DeskflowDesk");
-      LOG_DEBUG("desk %ls window is 0x%08x", desk->m_name.c_str(), desk->m_window);
+      LOG_DEBUG(
+          "desk %s window is %p", qUtf8Printable(QString::fromStdWString(desk->m_name)),
+          static_cast<void *>(desk->m_window)
+      );
     } catch (...) {
       // ignore
-      LOG_DEBUG("can't create desk window for %ls", desk->m_name.c_str());
+      LOG_DEBUG("can't create desk window for %s", qUtf8Printable(QString::fromStdWString(desk->m_name)));
     }
   }
 
@@ -821,7 +827,7 @@ void MSWindowsDesks::checkDesk()
 
     // always sync keys when switching desks to ensure keyboard modifier
     // states are correct.
-    LOG_DEBUG("switched to desk \"%ls\"", name.c_str());
+    LOG_DEBUG("switched to desk \"%s\"", qUtf8Printable(QString::fromStdWString(name)));
     bool syncKeys = false;
     if (isDeskAccessible(desk)) {
       LOG_DEBUG("desktop is accessible, syncing keyboard state after desk switch");

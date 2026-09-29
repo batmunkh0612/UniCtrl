@@ -21,11 +21,18 @@ public:
 
   void sendStop();
 
+  //! Whether the core pipe server this GUI connected to is its own session's core.
+  static bool
+  isTrustedServer(quint32 serverSession, const QString &pipeOwnerSid, quint32 ownSession, const QString &ownSid);
+
 Q_SIGNALS:
   void commandReceived(const QString &command, const QString &args);
 
 protected:
   void processCommand(const QString &command, const QStringList &parts) override;
+#if defined(Q_OS_WIN)
+  bool isServerTrusted(const QLocalSocket &socket) const override;
+#endif
 };
 
 } // namespace deskflow::gui::ipc

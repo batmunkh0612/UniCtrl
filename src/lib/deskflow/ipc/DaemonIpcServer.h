@@ -8,6 +8,8 @@
 
 #include "IpcServer.h"
 
+#include "common/Constants.h"
+
 #include <QObject>
 #include <QString>
 
@@ -20,19 +22,26 @@ class DaemonIpcServer : public IpcServer
   Q_OBJECT
 
 public:
-  explicit DaemonIpcServer(QObject *parent, const QString &logFilename);
+  explicit DaemonIpcServer(
+      QObject *parent, const QString &logFilename, const QString &serverName = QString::fromLatin1(kDaemonIpcName)
+  );
+
+  //! Tells only the client whose start is being handled, from a slot of startProcessRequested.
+  void replyToStarter(const QString &command, const QString &args);
+
+protected:
+  //! What the OS says about the process at the other end; nothing where it cannot tell.
+  virtual std::optional<IpcCaller> callerOf(const QLocalSocket *clientSocket) const;
+  virtual quint32 consoleSessionId() const;
 
 private:
   void processCommand(QLocalSocket *clientSocket, const QString &command, const QStringList &parts) override;
-#if defined(Q_OS_WIN)
   bool isClientAllowed(QLocalSocket *clientSocket) override;
-#endif
-  void processLogLevel(QLocalSocket *&clientSocket, const QStringList &messageParts);
   void processConfigFile(QLocalSocket *&clientSocket, const QStringList &messageParts);
-  bool isStillInConsoleSession(const QLocalSocket *clientSocket) const;
 
 private:
   const QString m_logFilename;
+  QLocalSocket *m_starter = nullptr;
 };
 
 } // namespace deskflow::core::ipc

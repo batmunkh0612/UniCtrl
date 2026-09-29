@@ -94,10 +94,12 @@ bool XWindowsUtil::getWindowProperty(
   }
 
   if (okay) {
-    LOG_VERBOSE("read property %d on window 0x%08x: bytes=%d", property, window, (data == nullptr) ? 0 : data->size());
+    LOG_VERBOSE(
+        "read property %lu on window 0x%08lx: bytes=%zu", property, window, (data == nullptr) ? 0 : data->size()
+    );
     return true;
   } else {
-    LOG_VERBOSE("can't read property %d on window 0x%08x", property, window);
+    LOG_VERBOSE("can't read property %lu on window 0x%08lx", property, window);
     return false;
   }
 }

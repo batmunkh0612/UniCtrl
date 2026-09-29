@@ -20,7 +20,6 @@ class ServerTests : public QObject
   Q_OBJECT
 private Q_SLOTS:
   void initTestCase();
-  void cleanup();
 
   void SwitchToScreenInfo_alloc_screen();
   void KeyboardBroadcastInfo_alloc_stateAndSceens();
@@ -46,6 +45,7 @@ private Q_SLOTS:
   void corner_blocksSwitch();
   void clipboardGrab_notifiesOtherScreens();
   void clipboardGrab_ignoresStaleSequence();
+  void clipboardChange_fromNonOwner_isIgnored();
   void clipboardGrab_ignoredWhenSharingDisabled();
   void clipboardChanged_propagatesToActiveScreen();
   void adoptClient_sendsOptionsAndNotifies();

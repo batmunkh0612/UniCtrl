@@ -32,13 +32,15 @@ std::unique_ptr<IDataSocket> SecureListenSocket::accept()
 {
   std::unique_ptr<SecureSocket> secureSocket;
   try {
-    if (auto accepted = ARCH->acceptSocket(socket(), nullptr); accepted != nullptr) {
+    std::string peer;
+    if (auto accepted = acceptPeer(peer); accepted != nullptr) {
       try {
         secureSocket = std::make_unique<SecureSocket>(events(), socketMultiplexer(), accepted, m_securityLevel);
       } catch (...) {
         ARCH->closeSocket(accepted);
         throw;
       }
+      secureSocket->setPeerAddress(peer);
       secureSocket->initSsl(true);
       // default location of the TLS cert file in users dir
       if (secureSocket->loadCertificate(Settings::value(Settings::Security::Certificate).toString())) {

@@ -7,12 +7,11 @@
 
 #include "ServerConfigTests.h"
 
-#include "../TestSettings.h"
 #include "../deskflow/MockEventQueue.h"
 #include "base/Log.h"
-#include "common/Settings.h"
 #include "server/Config.h"
 
+#include <memory>
 #include <sstream>
 #include <vector>
 
@@ -31,9 +30,9 @@ public:
 class OnlySystemFilter : public InputFilter::Condition
 {
 public:
-  Condition *clone() const override
+  std::unique_ptr<Condition> clone() const override
   {
-    return new OnlySystemFilter();
+    return std::make_unique<OnlySystemFilter>();
   }
   std::string format() const override
   {
@@ -80,18 +79,24 @@ const std::string kOptions = R"(section: options
 end
 )";
 
+// screens as the GUI would have saved them
+deskflow::server::ServerOptions knownScreens()
+{
+  deskflow::server::ServerOptions options;
+  for (const auto *name : {"alpha", "beta", "gamma"}) {
+    options.screens.emplace_back().name = name;
+  }
+  options.screens[1].aliases = {"b1"};
+  return options;
+}
+
+const auto kKnownScreens = knownScreens();
+
 } // namespace
 
 void ServerConfigTests::initTestCase()
 {
-  QVERIFY(m_settingsDir.isValid());
-  useTestSettings(m_settingsDir);
   m_arch.init();
-
-  for (const auto *name : {"alpha", "beta", "gamma"}) {
-    Settings::setValue(Settings::Screen::Name.arg(name), name);
-  }
-  Settings::setValue(Settings::Screen::Aliases.arg("beta"), QStringList{"b1"});
 }
 
 void ServerConfigTests::equalityCheck()
@@ -117,8 +122,8 @@ void ServerConfigTests::equalityCheck()
   QVERIFY(a.addOption(std::string(), kOptionClipboardSharing, 1));
   QVERIFY(b.addOption(std::string(), kOptionClipboardSharing, 1));
 
-  a.getInputFilter()->addFilterRule(InputFilter::Rule{new OnlySystemFilter()});
-  b.getInputFilter()->addFilterRule(InputFilter::Rule{new OnlySystemFilter()});
+  a.getInputFilter()->addFilterRule(InputFilter::Rule{std::make_unique<OnlySystemFilter>()});
+  b.getInputFilter()->addFilterRule(InputFilter::Rule{std::make_unique<OnlySystemFilter>()});
   QVERIFY(a.addAlias("screenA", "aliasA"));
   QVERIFY(b.addAlias("screenA", "aliasA"));
   /* TODO Fix linking to the proper libs
@@ -166,7 +171,7 @@ void ServerConfigTests::equalityCheck_diff_filters()
   QVERIFY(a.addScreen("screenA"));
   QVERIFY(b.addScreen("screenA"));
 
-  a.getInputFilter()->addFilterRule(InputFilter::Rule{new OnlySystemFilter()});
+  a.getInputFilter()->addFilterRule(InputFilter::Rule{std::make_unique<OnlySystemFilter>()});
   QVERIFY(a != b);
 }
 
@@ -245,7 +250,7 @@ void ServerConfigTests::restartServerAction_requestsQuit()
 
 void ServerConfigTests::read_links()
 {
-  Config config(nullptr);
+  Config config(nullptr, kKnownScreens);
 
   parse(config, R"(section: links
   alpha:
@@ -269,7 +274,7 @@ end
 
 void ServerConfigTests::read_linkToAlias_usesCanonicalName()
 {
-  Config config(nullptr);
+  Config config(nullptr, kKnownScreens);
 
   parse(config, "section: links\n alpha:\n  left = b1\nend\n");
 
@@ -278,7 +283,7 @@ void ServerConfigTests::read_linkToAlias_usesCanonicalName()
 
 void ServerConfigTests::read_optionsBuildFilterRules()
 {
-  Config config(nullptr);
+  Config config(nullptr, kKnownScreens);
   QVERIFY(!config.hasLockToScreenAction());
 
   parse(config, kOptions);
@@ -304,9 +309,58 @@ void ServerConfigTests::read_optionsBuildFilterRules()
   QVERIFY(options->contains(kOptionClipboardSharing));
 }
 
+void ServerConfigTests::copy_clonesFilterRules()
+{
+  auto original = std::make_unique<Config>(nullptr, kKnownScreens);
+  parse(*original, kOptions);
+  const auto rules = original->getInputFilter()->format("");
+
+  Config copy(*original);
+  original.reset();
+
+  QCOMPARE(copy.getInputFilter()->format(""), rules);
+}
+
+void ServerConfigTests::read_takesSettingsFromOptions()
+{
+  auto options = kKnownScreens;
+  options.heartbeatMs = 1500;
+  options.clipboardSharing = false;
+  options.clipboardSizeMiB = 2;
+  options.port = 24999;
+  options.screens[0].switchCornerTopLeft = true;
+  options.screens[0].switchCornerSize = 40;
+  options.screens[0].halfDuplexCapsLock = true;
+  options.screens[0].modifierAlt = "Super";
+
+  Config config(nullptr, options);
+  parse(config, "section: options\nend\n");
+
+  const auto *global = config.getOptions("");
+  QVERIFY(global != nullptr);
+  QCOMPARE(global->at(kOptionHeartbeat), 1500);
+  QCOMPARE(global->at(kOptionClipboardSharing), 0);
+  QCOMPARE(global->at(kOptionClipboardSharingSize), 2048);
+  QVERIFY(!global->contains(kOptionScreenSwitchDelay));
+  QCOMPARE(config.getDeskflowAddress().getPort(), 24999);
+
+  const auto *alpha = config.getOptions("alpha");
+  QVERIFY(alpha != nullptr);
+  QCOMPARE(alpha->at(kOptionScreenSwitchCorners), static_cast<OptionValue>(s_topLeftCornerMask));
+  QCOMPARE(alpha->at(kOptionScreenSwitchCornerSize), 40);
+  QCOMPARE(alpha->at(kOptionHalfDuplexCapsLock), 1);
+  QCOMPARE(alpha->at(kOptionModifierMapForAlt), static_cast<OptionValue>(kKeyModifierIDSuper));
+
+  const auto *gamma = config.getOptions("gamma");
+  QVERIFY(gamma != nullptr);
+  QCOMPARE(gamma->at(kOptionScreenSwitchCorners), static_cast<OptionValue>(s_noCornerMask));
+  QCOMPARE(gamma->at(kOptionModifierMapForAlt), static_cast<OptionValue>(kKeyModifierIDAlt));
+  QCOMPARE(config.getCanonicalName("b1"), "beta");
+}
+
 void ServerConfigTests::read_ignoresMovedSectionsAndComments()
 {
-  Config config(nullptr);
+  Config config(nullptr, kKnownScreens);
 
   parse(config, R"(# comment
 section: screens
@@ -379,7 +433,7 @@ void ServerConfigTests::read_invalid()
 {
   QFETCH(QString, text);
   QFETCH(QString, error);
-  Config config(nullptr);
+  Config config(nullptr, kKnownScreens);
 
   try {
     parse(config, text.toStdString());
@@ -391,7 +445,7 @@ void ServerConfigTests::read_invalid()
 
 void ServerConfigTests::read_failureLeavesConfigUnchanged()
 {
-  Config config(nullptr);
+  Config config(nullptr, kKnownScreens);
   parse(config, "section: links\n alpha:\n  right = beta\nend\n");
 
   QVERIFY_THROWS_EXCEPTION(ServerConfigReadException, parse(config, "section: links\n alpha:\n  left = nobody\nend\n"));
@@ -402,7 +456,7 @@ void ServerConfigTests::read_failureLeavesConfigUnchanged()
 
 void ServerConfigTests::write_roundTrip()
 {
-  Config original(nullptr);
+  Config original(nullptr, kKnownScreens);
   parse(original, R"(section: links
   alpha:
     right(0,50) = beta(25,75)
@@ -413,7 +467,7 @@ end
 )" + kOptions);
 
   const auto text = write(original);
-  Config reread(nullptr);
+  Config reread(nullptr, kKnownScreens);
   parse(reread, text);
 
   QVERIFY(reread == original);
@@ -423,14 +477,14 @@ end
 
 void ServerConfigTests::write_connectCondition_roundTrip()
 {
-  Config original(nullptr);
+  Config original(nullptr, kKnownScreens);
   parse(original, "section: options\n  connect(b1) = switchToScreen(gamma)\n  connect() = switchToNextScreen\nend\n");
 
   const auto text = write(original);
   QVERIFY2(text.find("connect(beta) = switchToScreen(gamma)") != std::string::npos, text.c_str());
   QVERIFY2(text.find("connect() = switchToNextScreen") != std::string::npos, text.c_str());
 
-  Config reread(nullptr);
+  Config reread(nullptr, kKnownScreens);
   parse(reread, text);
   QVERIFY(reread == original);
 }

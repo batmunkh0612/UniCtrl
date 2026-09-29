@@ -38,7 +38,15 @@ function(create_test)
   if (CMAKE_CXX_BYTE_ORDER STREQUAL "BIG_ENDIAN")
     target_compile_definitions(${m_NAME} PUBLIC WORDS_BIGENDIAN=1)
   endif()
-  add_test(NAME ${m_NAME} COMMAND $<TARGET_FILE:${m_NAME}> WORKING_DIRECTORY ${m_WORKING_DIRECTORY})
+  # the target name (not its file) so CMAKE_TEST_LAUNCHER applies, e.g. valgrind
+  add_test(NAME ${m_NAME} COMMAND ${m_NAME} WORKING_DIRECTORY ${m_WORKING_DIRECTORY})
+  # A suite that skips in initTestCase ran nothing; report it as skipped rather than passed
+  set_tests_properties(${m_NAME} PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP   : [^\n]*::initTestCase\\(\\)")
+  # The X11 suites need an X server: CI fails if one of them skips (run-ctest.sh), and they
+  # share the one display (key grabs, selection ownership), so they don't run concurrently.
+  if(m_NAME MATCHES "^XWindows")
+    set_tests_properties(${m_NAME} PROPERTIES LABELS x11 RESOURCE_LOCK x11)
+  endif()
   set_property(GLOBAL APPEND PROPERTY ${CMAKE_PROJECT_NAME}_tests ${m_NAME})
 
   if(ENABLE_COVERAGE)

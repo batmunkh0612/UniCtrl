@@ -9,6 +9,7 @@
 #include "base/IEventQueue.h"
 #include "base/Log.h"
 #include "deskflow/IPlatformScreen.h"
+#include "deskflow/PlatformScreen.h"
 
 namespace deskflow {
 
@@ -158,6 +159,7 @@ bool Screen::leave()
 void Screen::reconfigure(uint32_t activeSides)
 {
   assert(m_isPrimary);
+  LOG_DEBUG("active sides: %s (0x%02x)", PlatformScreen::sidesMaskToString(activeSides).c_str(), activeSides);
   m_screen->reconfigure(activeSides);
 }
 
@@ -207,11 +209,13 @@ void Screen::keyUp(KeyID, KeyModifierMask, KeyButton button)
 
 void Screen::mouseDown(ButtonID button)
 {
+  m_pressedButtons.insert(button);
   m_screen->fakeMouseButton(button, true);
 }
 
 void Screen::mouseUp(ButtonID button)
 {
+  m_pressedButtons.erase(button);
   m_screen->fakeMouseButton(button, false);
 }
 
@@ -416,8 +420,12 @@ void Screen::leavePrimary()
 
 void Screen::leaveSecondary()
 {
-  // release any keys we think are still down
+  // release any keys and buttons we think are still down
   m_screen->fakeAllKeysUp();
+  for (const auto button : m_pressedButtons) {
+    m_screen->fakeMouseButton(button, false);
+  }
+  m_pressedButtons.clear();
 }
 
 std::string Screen::getSecureInputApp() const

@@ -24,10 +24,37 @@
 
 #include <openssl/ssl.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <mutex>
+#include <vector>
 
 namespace {
+
+// records the events sockets post, from whichever thread posts them
+class RecordingEventQueue : public MockEventQueue
+{
+public:
+  void addEvent(Event &&event) override
+  {
+    {
+      std::scoped_lock lock{m_mutex};
+      m_types.push_back(event.getType());
+    }
+    Event::deleteData(event);
+  }
+
+  bool received(EventTypes type) const
+  {
+    std::scoped_lock lock{m_mutex};
+    return std::ranges::find(m_types, type) != m_types.end();
+  }
+
+private:
+  mutable std::mutex m_mutex;
+  std::vector<EventTypes> m_types;
+};
 
 // IArchNetwork has no getsockname, so probe for a free port and retry if it is taken before the bind
 ArchSocket listenOnFreePort(quint16 &port)
@@ -113,7 +140,7 @@ void SocketTests::flush_peerNotReading_returns()
   socket.connect(address);
 
   const QByteArray chunk(1024 * 1024, 'x');
-  for (int i = 0; i < 64; ++i) {
+  for (int i = 0; i < 32; ++i) {
     socket.write(chunk.constData(), chunk.size());
   }
 
@@ -163,6 +190,126 @@ void SocketTests::acceptedSocket_notPolledUntilJobStarts()
 
   socket.refreshJob();
   QTRY_COMPARE_WITH_TIMEOUT(socket.getSize(), 5u, 5000);
+}
+
+void SocketTests::write_peerStopsReading_dropsConnection()
+{
+  // the server never accepts, so nothing drains the connection past the kernel buffers
+  QTcpServer server;
+  QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+
+  struct ImpatientSocket : TCPSocket
+  {
+    ImpatientSocket(IEventQueue *events, SocketMultiplexer *multiplexer) : TCPSocket(events, multiplexer)
+    {
+      m_outputStallTimeout = std::chrono::milliseconds(200);
+    }
+    ImpatientSocket(const ImpatientSocket &) = delete;
+    ImpatientSocket &operator=(const ImpatientSocket &) = delete;
+    // off the multiplexer before our vtable goes away
+    ~ImpatientSocket() override
+    {
+      close();
+    }
+  };
+
+  RecordingEventQueue events;
+  SocketMultiplexer multiplexer;
+  ImpatientSocket socket(&events, &multiplexer);
+  NetworkAddress address("127.0.0.1", server.serverPort());
+  address.resolve();
+  socket.connect(address);
+
+  const QByteArray chunk(1024 * 1024, 'x');
+  // beyond the cap even after the kernel buffers take their share
+  const auto chunks = static_cast<int>(TCPSocket::s_maxOutputBufferSize / chunk.size()) + 32;
+  for (int i = 0; i < chunks && !events.received(EventTypes::SocketDisconnected); ++i) {
+    socket.write(chunk.constData(), chunk.size());
+  }
+  QTest::qSleep(400);
+  socket.write(chunk.constData(), chunk.size());
+  QVERIFY(events.received(EventTypes::StreamOutputError));
+  QVERIFY(events.received(EventTypes::SocketDisconnected));
+}
+
+void SocketTests::write_beyondCapToReadingPeer_isKept()
+{
+  // a clipboard above the cap is queued at once, far faster than any link drains it
+  QTcpServer server;
+  QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+
+  RecordingEventQueue events;
+  SocketMultiplexer multiplexer;
+  TCPSocket socket(&events, &multiplexer);
+  NetworkAddress address("127.0.0.1", server.serverPort());
+  address.resolve();
+  socket.connect(address);
+  QVERIFY(server.waitForNewConnection(5000));
+  QTcpSocket *peer = server.nextPendingConnection();
+  qint64 received = 0;
+  QObject::connect(peer, &QTcpSocket::readyRead, [peer, &received] { received += peer->readAll().size(); });
+
+  const QByteArray chunk(512 * 1024, 'x');
+  const auto chunks = static_cast<int>(TCPSocket::s_maxOutputBufferSize / chunk.size()) * 3 / 2;
+  for (int i = 0; i < chunks; ++i) {
+    socket.write(chunk.constData(), chunk.size());
+  }
+  // a later small write, like a keep-alive, while the backlog drains
+  socket.write("k", 1);
+
+  const qint64 total = qint64{chunks} * chunk.size() + 1;
+  QTRY_COMPARE_WITH_TIMEOUT(received, total, 60000);
+  QVERIFY(!events.received(EventTypes::StreamOutputError));
+  QVERIFY(!events.received(EventTypes::SocketDisconnected));
+}
+
+void SocketTests::serviceConnected_readError_disconnects()
+{
+  quint16 port = 0;
+  ArchSocket listener = listenOnFreePort(port);
+  QTcpSocket peer;
+  peer.connectToHost(QHostAddress::LocalHost, port);
+  QVERIFY(peer.waitForConnected(5000));
+
+  ArchSocket accepted = nullptr;
+  for (int i = 0; accepted == nullptr && i < 500; ++i) {
+    accepted = ARCH->acceptSocket(listener, nullptr);
+    if (accepted == nullptr) {
+      QTest::qSleep(10);
+    }
+  }
+  ARCH->closeSocket(listener);
+  QVERIFY(accepted != nullptr);
+
+  // a read error that is not a hang-up, which leaves the socket readable
+  struct FailingSocket : TCPSocket
+  {
+    using TCPSocket::refreshJob;
+    using TCPSocket::TCPSocket;
+    FailingSocket(const FailingSocket &) = delete;
+    FailingSocket &operator=(const FailingSocket &) = delete;
+    ~FailingSocket() override
+    {
+      close();
+    }
+    JobResult doRead() override
+    {
+      ++reads;
+      throw ArchNetworkIOException("injected read error");
+    }
+    std::atomic<int> reads = 0;
+  };
+
+  RecordingEventQueue events;
+  SocketMultiplexer multiplexer;
+  FailingSocket socket(&events, &multiplexer, accepted);
+  socket.refreshJob();
+  peer.write("hello");
+  QVERIFY(peer.waitForBytesWritten(5000));
+
+  QTRY_VERIFY_WITH_TIMEOUT(events.received(EventTypes::SocketDisconnected), 5000);
+  QTest::qSleep(100);
+  QCOMPARE(socket.reads.load(), 1);
 }
 
 void SocketTests::sharedContext_reusedUntilCertChanges()

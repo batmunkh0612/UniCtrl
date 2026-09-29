@@ -14,4 +14,7 @@ class IpcClientTests : public QObject
 private Q_SLOTS:
   void trustedServer_getsHello();
   void untrustedServer_refusedBeforeHello();
+  void failedAttempts_sendOneHello();
+  void refusedHandshake_dropsRest();
+  void coreServer_onlyOwnSessionAndOwner();
 };

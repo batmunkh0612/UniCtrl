@@ -129,7 +129,7 @@ KeyModifierMask XWindowsKeyState::mapModifiersFromX(unsigned int state) const
       LOG_VERBOSE("|= modifier: %i", offset + i);
       if (offset + i >= m_modifierFromX.size()) {
         LOG_ERR(
-            "m_modifierFromX is too small (%d) for the "
+            "m_modifierFromX is too small (%zu) for the "
             "requested offset (%d)",
             m_modifierFromX.size(), offset + i
         );

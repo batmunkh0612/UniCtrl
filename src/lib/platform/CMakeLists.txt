@@ -113,6 +113,11 @@ elseif(UNIX)
   if (BUILD_X11_SUPPORT)
     configure_file(XWindowsConfig.h.in XWindowsConfig.h @ONLY)
     list(APPEND PLATFORM_SOURCES
+      DeskflowXkbKeyboard.cpp
+      DeskflowXkbKeyboard.h
+      ISO639Table.h
+      XkbLayoutsParser.cpp
+      XkbLayoutsParser.h
       XWindowsClipboard.cpp
       XWindowsClipboard.h
       XWindowsClipboardAnyBitmapConverter.cpp
@@ -205,6 +210,7 @@ if(UNIX)
       PRIVATE
         Qt6::Gui
         ${LIBXKBCOMMON_LINK_LIBRARIES}
+        ${LIBXKBREGISTRY_LINK_LIBRARIES}
         ${LIBEI_LINK_LIBRARIES} ${LIBPORTAL_LINK_LIBRARIES})
   endif()
 endif()

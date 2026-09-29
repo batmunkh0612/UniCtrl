@@ -241,10 +241,9 @@ bool Server::setConfig(const ServerConfig &config)
   // configured a LockCursorToScreenAction then we don't add
   // ScrollLock as a hotkey.
   if (!m_disableLockToScreen && !m_config->hasLockToScreenAction()) {
-    IPlatformScreen::KeyInfo *key = IPlatformScreen::KeyInfo::alloc(kKeyScrollLock, 0, 0, 0);
-    InputFilter::Rule rule(new InputFilter::KeystrokeCondition(m_events, key));
-    rule.adoptAction(new InputFilter::LockCursorToScreenAction(m_events), true);
-    m_inputFilter->addFilterRule(rule);
+    InputFilter::Rule rule(std::make_unique<InputFilter::KeystrokeCondition>(m_events, kKeyScrollLock, 0));
+    rule.adoptAction(std::make_unique<InputFilter::LockCursorToScreenAction>(m_events), true);
+    m_inputFilter->addFilterRule(std::move(rule));
   }
 
   // tell primary screen about reconfiguration
@@ -839,12 +838,12 @@ bool Server::isSwitchOkay(
   }
 
   // is this a double tap and do we care?
-  if (!allowSwitch && m_switchTwoTapDelay > 0.0) {
-    if (isNewDirection || !isSwitchTwoTapStarted() || !shouldSwitchTwoTap()) {
+  if (!allowSwitch && m_switchTwoTap.isEnabled()) {
+    if (isNewDirection || !m_switchTwoTap.isStarted() || !m_switchTwoTap.isSecondTap()) {
       // tapping a different or new edge or second tap not
       // fast enough.  prepare for second tap.
       preventSwitch = true;
-      startSwitchTwoTap();
+      m_switchTwoTap.start();
     } else {
       // got second tap
       allowSwitch = true;
@@ -895,7 +894,12 @@ bool Server::isSwitchOkay(
 
 void Server::noSwitch(int32_t x, int32_t y)
 {
-  armSwitchTwoTap(x, y);
+  if (m_switchTwoTap.isStarted()) {
+    SwitchTwoTap::Area area;
+    m_active->getShape(area.x, area.y, area.w, area.h);
+    const auto tapZone = std::max(m_primaryClient->getJumpZoneSize(), m_switchTwoTapZone);
+    m_switchTwoTap.arm(m_switchDir, area, tapZone, {x, y, m_xDelta, m_yDelta, m_xDelta2, m_yDelta2});
+  }
   stopSwitchWait();
 }
 
@@ -904,83 +908,9 @@ void Server::stopSwitch()
   if (m_switchScreen != nullptr) {
     m_switchScreen = nullptr;
     m_switchDir = Direction::NoDirection;
-    stopSwitchTwoTap();
+    m_switchTwoTap.stop();
     stopSwitchWait();
   }
-}
-
-void Server::startSwitchTwoTap()
-{
-  m_switchTwoTapEngaged = true;
-  m_switchTwoTapArmed = false;
-  m_switchTwoTapTimer.reset();
-  LOG_VERBOSE("waiting for second tap");
-}
-
-void Server::armSwitchTwoTap(int32_t x, int32_t y)
-{
-  if (m_switchTwoTapEngaged) {
-    if (m_switchTwoTapTimer.getTime() > m_switchTwoTapDelay) {
-      // second tap took too long.  disengage.
-      stopSwitchTwoTap();
-    } else if (!m_switchTwoTapArmed) {
-      // still time for a double tap.  see if we left the tap
-      // zone and, if so, arm the two tap.
-      int32_t ax;
-      int32_t ay;
-      int32_t aw;
-      int32_t ah;
-      m_active->getShape(ax, ay, aw, ah);
-      int32_t tapZone = m_primaryClient->getJumpZoneSize();
-      if (tapZone < m_switchTwoTapZone) {
-        tapZone = m_switchTwoTapZone;
-      }
-      if (x >= ax + tapZone && x < ax + aw - tapZone && y >= ay + tapZone && y < ay + ah - tapZone) {
-        // win32 can generate bogus mouse events that appear to
-        // move in the opposite direction that the mouse actually
-        // moved.  try to ignore that crap here.
-        switch (m_switchDir) {
-          using enum Direction;
-        case Left:
-          m_switchTwoTapArmed = (m_xDelta > 0 && m_xDelta2 > 0);
-          break;
-
-        case Right:
-          m_switchTwoTapArmed = (m_xDelta < 0 && m_xDelta2 < 0);
-          break;
-
-        case Top:
-          m_switchTwoTapArmed = (m_yDelta > 0 && m_yDelta2 > 0);
-          break;
-
-        case Bottom:
-          m_switchTwoTapArmed = (m_yDelta < 0 && m_yDelta2 < 0);
-          break;
-
-        default:
-          break;
-        }
-      }
-    }
-  }
-}
-
-void Server::stopSwitchTwoTap()
-{
-  m_switchTwoTapEngaged = false;
-  m_switchTwoTapArmed = false;
-}
-
-bool Server::isSwitchTwoTapStarted() const
-{
-  return m_switchTwoTapEngaged;
-}
-
-bool Server::shouldSwitchTwoTap() const
-{
-  // this is the second tap if two-tap is armed and this tap
-  // came fast enough
-  return (m_switchTwoTapArmed && m_switchTwoTapTimer.getTime() <= m_switchTwoTapDelay);
 }
 
 void Server::startSwitchWait(int32_t x, int32_t y)
@@ -1126,11 +1056,7 @@ void Server::processOptions()
       }
       stopSwitchWait();
     } else if (id == kOptionScreenSwitchTwoTap) {
-      m_switchTwoTapDelay = 1.0e-3 * static_cast<double>(value);
-      if (m_switchTwoTapDelay < 0.0) {
-        m_switchTwoTapDelay = 0.0;
-      }
-      stopSwitchTwoTap();
+      m_switchTwoTap.setDelay(1.0e-3 * static_cast<double>(value));
     } else if (id == kOptionRelativeMouseMoves) {
       newRelativeMoves = (value != 0);
     } else if (id == kOptionDefaultLockToScreenState) {
@@ -1158,7 +1084,7 @@ void Server::processOptions()
     stopRelativeMoves();
   }
   m_relativeMoves = newRelativeMoves;
-  m_protocol = Settings::networkProtocol();
+  m_protocol = m_config->getServerOptions().protocol;
 }
 
 void Server::handleShapeChanged(BaseClientProxy *client)
@@ -1476,15 +1402,18 @@ void Server::onClipboardChanged(const BaseClientProxy *sender, ClipboardID id, u
     return;
   }
 
-  // should be the expected client
-  assert(sender == m_clients.find(clipboard.m_clipboardOwner)->second);
+  // only the screen that grabbed a clipboard may change it
+  if (clipboard.m_clipboardOwner != getName(sender)) {
+    LOG_WARN("ignored screen \"%s\" update of clipboard %d it does not own", getName(sender).c_str(), id);
+    return;
+  }
 
   // get data
   sender->getClipboard(id, &clipboard.m_clipboard);
 
   std::string data = clipboard.m_clipboard.marshall();
   if (data.size() > m_maximumClipboardSize * 1024) {
-    LOG_WARN("not sending clipboard data, exceeds limit: %i KB", m_maximumClipboardSize);
+    LOG_WARN("not sending clipboard data, exceeds limit: %zu KB", m_maximumClipboardSize);
     return;
   }
 
@@ -1566,22 +1495,7 @@ void Server::onKeyDown(KeyID id, KeyModifierMask mask, KeyButton button, const s
   LOG_VERBOSE("onKeyDown id=%d mask=0x%04x button=0x%04x lang=%s", id, mask, button, lang.c_str());
   assert(m_active != nullptr);
 
-  // relay
-  if (!m_keyboardBroadcasting && IKeyState::KeyInfo::isDefault(screens)) {
-    m_active->keyDown(id, mask, button, lang);
-  } else {
-    if (m_keyboardBroadcasting && IKeyState::KeyInfo::isDefault(screens)) {
-      screens = m_keyboardBroadcastingScreens.c_str();
-      if (IKeyState::KeyInfo::isDefault(screens)) {
-        screens = "*";
-      }
-    }
-    for (ClientList::const_iterator index = m_clients.begin(); index != m_clients.end(); ++index) {
-      if (IKeyState::KeyInfo::contains(screens, index->first)) {
-        index->second->keyDown(id, mask, button, lang);
-      }
-    }
-  }
+  relayKey(screens, [&](BaseClientProxy *client) { client->keyDown(id, mask, button, lang); });
 }
 
 void Server::onKeyUp(KeyID id, KeyModifierMask mask, KeyButton button, const char *screens)
@@ -1589,20 +1503,24 @@ void Server::onKeyUp(KeyID id, KeyModifierMask mask, KeyButton button, const cha
   LOG_VERBOSE("onKeyUp id=%d mask=0x%04x button=0x%04x", id, mask, button);
   assert(m_active != nullptr);
 
-  // relay
+  relayKey(screens, [&](BaseClientProxy *client) { client->keyUp(id, mask, button); });
+}
+
+void Server::relayKey(const char *screens, const std::function<void(BaseClientProxy *)> &send)
+{
   if (!m_keyboardBroadcasting && IKeyState::KeyInfo::isDefault(screens)) {
-    m_active->keyUp(id, mask, button);
-  } else {
-    if (m_keyboardBroadcasting && IKeyState::KeyInfo::isDefault(screens)) {
-      screens = m_keyboardBroadcastingScreens.c_str();
-      if (IKeyState::KeyInfo::isDefault(screens)) {
-        screens = "*";
-      }
+    send(m_active);
+    return;
+  }
+  if (m_keyboardBroadcasting && IKeyState::KeyInfo::isDefault(screens)) {
+    screens = m_keyboardBroadcastingScreens.c_str();
+    if (IKeyState::KeyInfo::isDefault(screens)) {
+      screens = "*";
     }
-    for (ClientList::const_iterator index = m_clients.begin(); index != m_clients.end(); ++index) {
-      if (IKeyState::KeyInfo::contains(screens, index->first)) {
-        index->second->keyUp(id, mask, button);
-      }
+  }
+  for (const auto &[name, client] : m_clients) {
+    if (IKeyState::KeyInfo::contains(screens, name)) {
+      send(client);
     }
   }
 }

@@ -54,7 +54,8 @@ void CoreArgParser::parse()
 [[noreturn]] void CoreArgParser::showHelpText() const
 {
   QTextStream(stdout) << helpText();
-  exit(s_exitSuccess); // NOLINT(concurrency-mt-unsafe): runs before any thread is started
+  // a missing or unknown mode is an error; a clean exit makes the GUI restart the core forever
+  exit(s_exitArgs); // NOLINT(concurrency-mt-unsafe): runs before any thread is started
 }
 
 QString CoreArgParser::helpText() const

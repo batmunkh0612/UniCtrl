@@ -22,6 +22,10 @@ private Q_SLOTS:
   void lineBreakDoesNotEvictPendingState();
   void pendingStateKeepsLatest();
   void pendingMessagesAreCapped();
+  void commandBeforeHelloIsRefused();
+  void versionMismatchDisconnects();
+  void versionMismatchKeepsAllowedCommands();
+  void broadcastSkipsClientsWithoutHello();
 
 private:
   Log m_log;

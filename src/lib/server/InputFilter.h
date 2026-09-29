@@ -13,6 +13,7 @@
 #include "deskflow/KeyTypes.h"
 #include "deskflow/MouseTypes.h"
 
+#include <memory>
 #include <set>
 
 class PrimaryClient;
@@ -38,7 +39,7 @@ public:
     Condition() = default;
     virtual ~Condition() = default;
 
-    virtual Condition *clone() const = 0;
+    virtual std::unique_ptr<Condition> clone() const = 0;
     virtual std::string format() const = 0;
 
     virtual FilterStatus match(const Event &) = 0;
@@ -51,7 +52,6 @@ public:
   class KeystrokeCondition : public Condition
   {
   public:
-    KeystrokeCondition(IEventQueue *events, IPlatformScreen::KeyInfo *);
     KeystrokeCondition(IEventQueue *events, KeyID key, KeyModifierMask mask);
     ~KeystrokeCondition() override = default;
 
@@ -59,7 +59,7 @@ public:
     KeyModifierMask getMask() const;
 
     // Condition overrides
-    Condition *clone() const override;
+    std::unique_ptr<Condition> clone() const override;
     std::string format() const override;
     FilterStatus match(const Event &) override;
     void enablePrimary(PrimaryClient *) override;
@@ -84,7 +84,7 @@ public:
     KeyModifierMask getMask() const;
 
     // Condition overrides
-    Condition *clone() const override;
+    std::unique_ptr<Condition> clone() const override;
     std::string format() const override;
     FilterStatus match(const Event &) override;
 
@@ -102,7 +102,7 @@ public:
     ~ScreenConnectedCondition() override = default;
 
     // Condition overrides
-    Condition *clone() const override;
+    std::unique_ptr<Condition> clone() const override;
     std::string format() const override;
     FilterStatus match(const Event &) override;
 
@@ -121,7 +121,7 @@ public:
     Action() = default;
     virtual ~Action() = default;
 
-    virtual Action *clone() const = 0;
+    virtual std::unique_ptr<Action> clone() const = 0;
     virtual std::string format() const = 0;
 
     virtual void perform(const Event &) = 0;
@@ -143,7 +143,7 @@ public:
     Mode getMode() const;
 
     // Action overrides
-    Action *clone() const override;
+    std::unique_ptr<Action> clone() const override;
     std::string format() const override;
     void perform(const Event &) override;
 
@@ -165,7 +165,7 @@ public:
     Mode getMode() const;
 
     // Action overrides
-    Action *clone() const override;
+    std::unique_ptr<Action> clone() const override;
     std::string format() const override;
     void perform(const Event &) override;
 
@@ -183,7 +183,7 @@ public:
     std::string getScreen() const;
 
     // Action overrides
-    Action *clone() const override;
+    std::unique_ptr<Action> clone() const override;
     std::string format() const override;
     void perform(const Event &) override;
 
@@ -201,7 +201,7 @@ public:
     Direction getDirection() const;
 
     // Action overrides
-    Action *clone() const override;
+    std::unique_ptr<Action> clone() const override;
     std::string format() const override;
     void perform(const Event &) override;
 
@@ -217,7 +217,7 @@ public:
     explicit SwitchToNextScreenAction(IEventQueue *events);
 
     // Action overrides
-    Action *clone() const override;
+    std::unique_ptr<Action> clone() const override;
     std::string format() const override;
     void perform(const Event &) override;
 
@@ -243,7 +243,7 @@ public:
     std::set<std::string> getScreens() const;
 
     // Action overrides
-    Action *clone() const override;
+    std::unique_ptr<Action> clone() const override;
     std::string format() const override;
     void perform(const Event &) override;
 
@@ -257,20 +257,13 @@ public:
   class KeystrokeAction : public Action
   {
   public:
-    KeystrokeAction(IEventQueue *events, IPlatformScreen::KeyInfo *adoptedInfo, bool press);
-    KeystrokeAction(KeystrokeAction const &) = delete;
-    KeystrokeAction(KeystrokeAction &&) = delete;
-    ~KeystrokeAction() override;
+    KeystrokeAction(IEventQueue *events, const IPlatformScreen::KeyInfo &info, bool press);
 
-    KeystrokeAction &operator=(KeystrokeAction const &) = delete;
-    KeystrokeAction &operator=(KeystrokeAction &&) = delete;
-
-    void adoptInfo(IPlatformScreen::KeyInfo *);
-    const IPlatformScreen::KeyInfo *getInfo() const;
+    const IPlatformScreen::KeyInfo &getInfo() const;
     bool isOnPress() const;
 
     // Action overrides
-    Action *clone() const override;
+    std::unique_ptr<Action> clone() const override;
     std::string format() const override;
     void perform(const Event &) override;
 
@@ -278,7 +271,7 @@ public:
     virtual const char *formatName() const;
 
   private:
-    IPlatformScreen::KeyInfo *m_keyInfo;
+    IPlatformScreen::KeyInfo m_keyInfo;
     bool m_press;
     IEventQueue *m_events;
   };
@@ -299,7 +292,7 @@ public:
     bool isOnPress() const;
 
     // Action overrides
-    Action *clone() const override;
+    std::unique_ptr<Action> clone() const override;
     std::string format() const override;
     void perform(const Event &) override;
 
@@ -316,23 +309,20 @@ public:
   {
   public:
     Rule() = default;
-    explicit Rule(Condition *adopted);
+    explicit Rule(std::unique_ptr<Condition> condition);
+    //! Copies clone the condition and the actions
     Rule(const Rule &);
-    ~Rule();
+    Rule(Rule &&) noexcept = default;
+    ~Rule() = default;
 
     Rule &operator=(const Rule &);
+    Rule &operator=(Rule &&) noexcept = default;
 
     // replace the condition
-    void setCondition(Condition *adopted);
+    void setCondition(std::unique_ptr<Condition> condition);
 
     // add an action to the rule
-    void adoptAction(Action *, bool onActivation);
-
-    // remove an action from the rule
-    void removeAction(bool onActivation, uint32_t index);
-
-    // replace an action in the rule
-    void replaceAction(Action *adopted, bool onActivation, uint32_t index);
+    void adoptAction(std::unique_ptr<Action> action, bool onActivation);
 
     // enable/disable
     void enable(PrimaryClient *);
@@ -347,20 +337,13 @@ public:
     // get the rule's condition
     const Condition *getCondition() const;
 
-    // get number of actions
-    uint32_t getNumActions(bool onActivation) const;
-
     // get action by index
     const Action &getAction(bool onActivation, uint32_t index) const;
 
   private:
-    void clear();
-    void copy(const Rule &);
+    using ActionList = std::vector<std::unique_ptr<Action>>;
 
-  private:
-    using ActionList = std::vector<Action *>;
-
-    Condition *m_condition = nullptr;
+    std::unique_ptr<Condition> m_condition;
     ActionList m_activateActions;
     ActionList m_deactivateActions;
   };
@@ -377,7 +360,7 @@ public:
   InputFilter &operator=(const InputFilter &);
 
   // add rule, adopting the condition and the actions
-  void addFilterRule(const Rule &rule);
+  void addFilterRule(Rule rule);
 
   // get rule by index
   Rule &getRule(uint32_t index);
@@ -388,9 +371,6 @@ public:
 
   // convert rules to a string
   std::string format(const std::string_view &linePrefix) const;
-
-  // get number of rules
-  uint32_t getNumRules() const;
 
   //! Compare filters
   bool operator==(const InputFilter &) const;

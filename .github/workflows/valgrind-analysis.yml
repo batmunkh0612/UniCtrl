@@ -1,17 +1,25 @@
 name: "Valgrind Analysis"
 
+# Weekly and on demand rather than per PR: ASan/UBSan already gate every PR, and Memcheck makes
+# each suite minutes slower. Every suite runs under Memcheck on its own (CMAKE_TEST_LAUNCHER),
+# so a memory error or definite leak fails that suite by name and turns the run red.
 on:
+  schedule:
+    - cron: "23 3 * * 1"
   workflow_dispatch:
-  workflow_call:
 
 permissions:
   contents: read
 
 jobs:
+  images:
+    uses: ./.github/workflows/ci-images.yml
+
   valgrind-analysis:
+    needs: images
     runs-on: ubuntu-latest
-    container: debian:trixie-slim
-    timeout-minutes: 30
+    container: ${{ fromJSON(needs.images.outputs.refs)['debian:trixie-slim'] }}
+    timeout-minutes: 60
 
     steps:
       - name: Install container dependencies
@@ -28,29 +36,15 @@ jobs:
           like: "debian"
 
       - name: Configure
-        run: cmake -B build -G "Ninja"
+        run: >-
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DSKIP_BUILD_TESTS=ON
+          "-DCMAKE_TEST_LAUNCHER=valgrind;--error-exitcode=1;--leak-check=full;--errors-for-leak-kinds=definite;--track-origins=yes;--suppressions=$PWD/src/unittests/valgrind.supp"
 
       - name: Build
-        run: cmake --build build -j8
+        run: cmake --build build -j4
 
       - name: Valgrind unit tests
-        id: unittests
-        uses: ./.github/actions/run-valgrind
-        with:
-          executable: ctest --test-dir  "build/src/unittests"
-
-      - name: Set job summary
-        if: always()
-        run: |
-          backticks='```'
-          message=$(cat <<EOF
-          ## Valgrind summary
-
-          ### Unit tests
-          $backticks
-          ${{ steps.unittests.outputs.summary }}
-          $backticks
-          EOF
-          )
-
-          echo "$message" >> $GITHUB_STEP_SUMMARY
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: bash .github/actions/run-tests/run-ctest.sh build/src/unittests -j4 --timeout 1800

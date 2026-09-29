@@ -22,6 +22,11 @@ public:
   explicit PlatformScreen(IEventQueue *events);
   ~PlatformScreen() override = default;
 
+  /*!
+  Converts a sides mask (e.g. LeftMask | RightMask) to a string representation (e.g. "LR").
+   */
+  static std::string sidesMaskToString(uint32_t sides);
+
   // IScreen overrides
   void *getEventTarget() const override = 0;
   bool getClipboard(ClipboardID id, IClipboard *) const override = 0;
@@ -95,11 +100,6 @@ protected:
 
   // IPlatformScreen overrides
   void handleSystemEvent(const Event &event) override = 0;
-
-  /*!
-  Converts a sides mask (e.g. LeftMask | RightMask) to a string representation (e.g. "LR").
-   */
-  static std::string sidesMaskToString(uint32_t sides);
 
   // Delta for a "click"
   static const auto s_scrollDelta = 120;

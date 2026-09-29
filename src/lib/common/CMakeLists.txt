@@ -21,6 +21,8 @@ add_library(common STATIC
   I18N.cpp
   IpcUtils.cpp
   IpcUtils.h
+  FileTrust.cpp
+  FileTrust.h
   KeyModifierID.h
   KeyboardModifier.h
   KeySequence.h

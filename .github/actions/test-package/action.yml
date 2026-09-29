@@ -15,6 +15,9 @@ runs:
       shell: bash
       run: |
         if [ "$RUNNER_OS" == "macOS" ]; then
+          # No loopback e2e here: OSXScreen refuses to start a server unless the process is trusted
+          # for Accessibility, and a timer quits server and client once it isn't, which a hosted
+          # runner can't grant without editing the TCC database behind SIP.
           dmg=$(ls build/deskflow-*.dmg | head -1)
           echo "Y" | hdiutil attach "$dmg" -nobrowse -mountpoint /tmp/deskflow-dmg
           /tmp/deskflow-dmg/Deskflow.app/Contents/MacOS/deskflow-core --version

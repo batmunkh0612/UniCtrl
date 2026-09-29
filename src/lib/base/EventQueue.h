@@ -11,8 +11,8 @@
 #include "base/IEventQueue.h"
 #include "base/PriorityQueue.h"
 #include "base/Stopwatch.h"
-#include "mt/CondVar.h"
 
+#include <condition_variable>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -41,6 +41,8 @@ public:
   bool getEvent(Event &event, double timeout = -1.0) override;
   bool dispatchEvent(const Event &event) override;
   void addEvent(Event &&event) override;
+  // ponytail: a timer added from another thread does not wake the event thread, so it can fire
+  // up to one wait late; wake the buffer here if an off-thread timer ever needs to be punctual
   EventQueueTimer *newTimer(double duration, void *target) override;
   EventQueueTimer *newOneShotTimer(double duration, void *target) override;
   void deleteTimer(EventQueueTimer *) override;
@@ -119,7 +121,9 @@ private:
   // event handlers
   HandlerTable m_handlers;
 
-  std::unique_ptr<Mutex> m_readyMutex;
-  std::unique_ptr<CondVar<bool>> m_readyCondVar;
+  // events added before loop() starts wait here; m_readyMutex is taken before m_mutex
+  mutable std::mutex m_readyMutex;
+  mutable std::condition_variable m_readyCondVar;
+  bool m_ready = false;
   std::queue<Event> m_pending;
 };

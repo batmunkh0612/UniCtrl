@@ -22,6 +22,7 @@ class Settings : public QObject
 public:
 #if defined(Q_OS_WIN)
   inline const static auto UserDir = QStringLiteral("%1/AppData/Roaming/%2").arg(QDir::homePath(), kAppName);
+  // Admin-only: the installer and the daemon let users only read it (see common/FileTrust.h).
   inline const static auto SystemDir = QStringLiteral("%1ProgramData/%2").arg(QDir::rootPath(), kAppName);
 #elif defined(Q_OS_MACOS)
   inline const static auto UserDir = QStringLiteral("%1/Library/%2").arg(QDir::homePath(), kAppName);
@@ -69,7 +70,8 @@ public:
   struct Daemon
   {
     inline static const auto ConfigFile = QStringLiteral("daemon/configFile");
-    inline static const auto ConfigFromAdmin = QStringLiteral("daemon/configFromAdmin");
+    // Not the earlier "daemon/configFromAdmin", which was also set for admins whose token UAC filtered.
+    inline static const auto ConfigFromAdmin = QStringLiteral("daemon/configFromElevatedAdmin");
     inline static const auto Elevate = QStringLiteral("daemon/elevate");
     inline static const auto LogFile = QStringLiteral("daemon/logFile");
     inline static const auto LogLevel = QStringLiteral("daemon/logLevel");

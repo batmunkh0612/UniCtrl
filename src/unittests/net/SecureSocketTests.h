@@ -23,6 +23,8 @@ private Q_SLOTS:
   void untrustedServer_clientFailsClosed();
   void unknownClient_serverRejects();
   void close_whilePeerSends_doesNotDeadlock();
+  void destroyed_leavesNoConnectHandler();
+  void largeWrite_slowReadingPeer_isKept();
 
 private:
   Arch m_arch;

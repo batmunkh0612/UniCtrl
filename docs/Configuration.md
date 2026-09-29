@@ -27,9 +27,31 @@ The path of the settings file will be used as the base for all other config file
 ### Windows
 
   1. `<install-path>/settings/Deskflow.conf`
-  2. Windows Registry `HKCU\Software\Deskflow\Deskflow`
+  2. `%USERPROFILE%\AppData\Roaming\Deskflow\Deskflow.conf`
+  3. `C:\ProgramData\Deskflow\Deskflow.conf`, used only when SYSTEM or Administrators own it, its folder and
+     everything in that folder, and no one else may change any of them
 
-Windows will save to the install dir if settings are loaded from there. If not, it saves any other config files in: `C:\ProgramData\Deskflow\`
+As on other systems, the folder of the settings file is the base for all other config files (TLS certificate,
+trusted fingerprints, server config), whichever process reads it, so the GUI and a core the daemon starts as
+SYSTEM always find the same files.
+
+`C:\ProgramData\Deskflow\` is admin-only: the installer and the daemon let users only read it. It holds the
+daemon log and settings an administrator deploys. With deployed settings, the certificate and trusted
+fingerprints are machine-wide too: only an elevated GUI can create the certificate or confirm a new peer, and
+every user of the computer can read the certificate, including its private key, as their cores use it. Any
+local user can therefore present this computer's TLS identity; deploy per-user settings if that matters. At startup the daemon moves aside, with `.untrusted-` added
+to the name, anything in the folder a standard user could have written, such as the `tls` folder earlier versions
+let every user write. If it cannot, it logs to `%USERPROFILE%\AppData\Roaming\Deskflow\` of the SYSTEM account and
+will not start a core with settings from the folder.
+
+Earlier versions kept every user's certificate and trusted fingerprints in `C:\ProgramData\Deskflow\tls`; they
+are not carried over, so a new certificate is generated and peers are confirmed again.
+
+In service mode the core is only elevated (see `elevate` below) when an elevated GUI (Run as administrator)
+both sent the settings and started the core. Otherwise it runs as the logged-in user, cannot control
+elevated windows or UAC prompts, and the GUI log says why. Only settings sent by an elevated GUI start the
+core at boot; what an earlier version saved is not trusted for this, so after an upgrade the core starts at
+boot again once an elevated GUI has started it.
 
 When using settings from the install dir, the service mode will not be available.
 

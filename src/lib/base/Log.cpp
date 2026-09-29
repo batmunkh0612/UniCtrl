@@ -22,8 +22,6 @@
 
 #include <QDateTime>
 
-const int kPriorityPrefixLength = 3;
-
 // if NDEBUG (not debug) is not specified, i.e. you're building in debug,
 // then set default log level to DEBUG, otherwise the max level is INFO.
 //
@@ -37,19 +35,6 @@ static const auto g_defaultMaxPriority = LogLevel::Level::Info;
 #endif
 
 namespace {
-
-LogLevel::Level getPriority(const char *&fmt)
-{
-  if (strnlen(fmt, SIZE_MAX) < kPriorityPrefixLength) {
-    throw std::invalid_argument("invalid format string, too short");
-  }
-
-  if (fmt[0] != '%' || fmt[1] != 'z') {
-    throw std::invalid_argument("invalid format string, missing priority");
-  }
-
-  return static_cast<LogLevel::Level>(fmt[2] - '0');
-}
 
 std::vector<char> makeMessage(const char *filename, int lineNumber, const char *message, LogLevel::Level priority)
 {
@@ -137,39 +122,31 @@ Log *Log::getInstance()
   return s_log;
 }
 
-void Log::print(const char *file, int line, const char *fmt, ...)
+void Log::print(const char *file, int line, LogLevel::Level priority, const char *fmt, ...)
 {
-  const int initBufferSize = 1024;
-  const int bufferResizeScale = 2;
-
-  const auto priority = getPriority(fmt);
-  fmt += kPriorityPrefixLength;
-
   if (priority > getFilter()) {
     return;
   }
 
-  std::vector<char> buffer(initBufferSize);
-  auto length = static_cast<int>(buffer.size());
-
-  while (true) {
-    va_list args;
-    va_start(args, fmt);
-    int n = vsnprintf(buffer.data(), length, fmt, args);
-    va_end(args);
-
-    if (n < 0 || n > length) {
-      length *= bufferResizeScale;
-      buffer.resize(length);
-    } else {
-      break;
-    }
+  std::vector<char> buffer(1024);
+  va_list args;
+  va_start(args, fmt);
+  va_list retryArgs;
+  va_copy(retryArgs, args);
+  const int n = vsnprintf(buffer.data(), buffer.size(), fmt, args);
+  if (n >= 0 && static_cast<size_t>(n) >= buffer.size()) {
+    buffer.resize(static_cast<size_t>(n) + 1);
+    vsnprintf(buffer.data(), buffer.size(), fmt, retryArgs);
   }
+  va_end(retryArgs);
+  va_end(args);
 
+  // an encoding error leaves nothing usable, so log the format itself
+  const char *text = n < 0 ? fmt : buffer.data();
   if (priority == LogLevel::Level::Print) {
-    output(priority, buffer.data());
+    output(priority, text);
   } else {
-    auto message = makeMessage(file, line, buffer.data(), priority);
+    auto message = makeMessage(file, line, text, priority);
     output(priority, message.data());
   }
 }

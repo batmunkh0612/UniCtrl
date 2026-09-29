@@ -28,14 +28,14 @@ runs:
         # Builds a markdown table from the row artifacts.
 
         header=$(cat <<EOF
-        | OS | Unit tests | Legacy tests |
-        | --- | --- | --- |
+        | OS | Unit tests |
+        | --- | --- |
         EOF
         )
 
         rows=""
         for file in rows/*; do
-          rows+=$(cat $file)
+          rows+=$(cat "$file")
           rows+=$'\n'
         done
 
@@ -49,10 +49,11 @@ runs:
 
     - name: Set step summary
       id: summary
+      env:
+        table: ${{ steps.markdown-table.outputs.markdown }}
       run: |
         # Sets the step summary and creates a CI summary file.
 
-        table="${{ steps.markdown-table.outputs.markdown }}"
         if [ -z "$table" ]; then
           echo "No test results found" | tee $GITHUB_STEP_SUMMARY >&2
           exit 1

@@ -8,17 +8,7 @@
 #   domain - protocol, key maps, clipboard, Screen; used by server, client and platform
 #   app    - process wiring (App, ServerApp, ClientApp, IPC servers); uses server, client and platform
 
-if(UNIX)
-  set(DOMAIN_PLATFORM_CODE
-    unix/DeskflowXkbKeyboard.cpp
-    unix/DeskflowXkbKeyboard.h
-    unix/ISO639Table.h
-    unix/XkbLayoutsParser.cpp
-    unix/XkbLayoutsParser.h
-  )
-endif()
-
-add_library(domain STATIC ${DOMAIN_PLATFORM_CODE}
+add_library(domain STATIC
   AppUtil.cpp
   AppUtil.h
   Chunk.cpp
@@ -71,10 +61,6 @@ add_library(domain STATIC ${DOMAIN_PLATFORM_CODE}
 
 target_link_libraries(domain PUBLIC io)
 
-if(UNIX AND NOT APPLE)
-  target_link_libraries(domain PRIVATE ${LIBXKBREGISTRY_LINK_LIBRARIES} ${libs})
-endif()
-
 if(WIN32)
   set(APP_PLATFORM_CODE
     win32/AppUtilWindows.cpp
@@ -100,6 +86,8 @@ add_library(app STATIC ${APP_PLATFORM_CODE}
   ipc/DaemonIpcServer.h
   ipc/CoreIpcServer.cpp
   ipc/CoreIpcServer.h
+  ipc/DaemonPolicy.cpp
+  ipc/DaemonPolicy.h
 )
 
 target_link_libraries(app PUBLIC server client platform Qt6::Network)

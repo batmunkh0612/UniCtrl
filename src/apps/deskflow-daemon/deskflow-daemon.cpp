@@ -17,6 +17,7 @@
 
 #if defined(Q_OS_WIN)
 #include "arch/win32/ArchMiscWindows.h"
+#include "common/FileTrust.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
@@ -64,6 +65,12 @@ int main(int argc, char **argv)
     daemon.setForeground();
   }
 
+#if defined(Q_OS_WIN)
+  // The daemon log and admin-deployed settings live here, so SYSTEM must never write it while users can.
+  const auto systemDirSecured = Settings::isPortableMode() || deskflow::filetrust::secureSystemDir(Settings::SystemDir);
+  daemon.setSystemDirTrusted(systemDirSecured);
+#endif
+
   // Depends on whether foreground option was set.
   daemon.initLogging();
 
@@ -74,6 +81,13 @@ int main(int argc, char **argv)
   // was uninstalled, since sometimes Windows services can get stuck and fail to be removed.
   LOG_PRINT("%s v%s", qPrintable(QCoreApplication::applicationName()), kDisplayVersion);
   LOG_INFO("settings file: %s", qPrintable(Settings::settingsFile()));
+#if defined(Q_OS_WIN)
+  if (!systemDirSecured) {
+    LOG_ERR(
+        "could not make folder admin-only, so its settings are not used: %s", Settings::SystemDir.toUtf8().constData()
+    );
+  }
+#endif
 
   // Default log level to system setting (found in Registry).
   auto logLevel = Settings::value(Settings::Daemon::LogLevel).toString().toStdString();
@@ -91,7 +105,7 @@ int main(int argc, char **argv)
     }
 #endif
 
-    const auto ipcServer = new ipc::DaemonIpcServer(&app, qPrintable(DaemonApp::logFilename())); // NOSONAR - Qt managed
+    const auto ipcServer = new ipc::DaemonIpcServer(&app, daemon.logFilename()); // NOSONAR - Qt managed
     ipcServer->listen();
     daemon.connectIpcServer(ipcServer);
 

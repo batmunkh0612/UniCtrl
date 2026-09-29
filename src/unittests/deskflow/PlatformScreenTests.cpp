@@ -7,16 +7,24 @@
 #include "PlatformScreenTests.h"
 
 #include "../TestSettings.h"
+#include "base/DirectionTypes.h"
+#include "base/ILogOutputter.h"
 #include "deskflow/PlatformScreen.h"
+#include "deskflow/Screen.h"
+
+#include <utility>
+#include <vector>
 
 namespace {
 // Stands in for the Mac, X11 and Windows screens, which keep the default.
 class StubScreen : public PlatformScreen
 {
 public:
-  StubScreen() : PlatformScreen(nullptr)
+  explicit StubScreen(bool primary = true) : PlatformScreen(nullptr), m_primary(primary)
   {
   }
+
+  std::vector<std::pair<ButtonID, bool>> m_buttons;
 
   void *getEventTarget() const override
   {
@@ -66,7 +74,11 @@ public:
   void getCursorCenter(int32_t &, int32_t &) const override
   {
   }
-  void fakeMouseButton(ButtonID, bool) override
+  void fakeMouseButton(ButtonID id, bool press) override
+  {
+    m_buttons.emplace_back(id, press);
+  }
+  void fakeAllKeysUp() override
   {
   }
   void fakeMouseMove(int32_t, int32_t) override
@@ -121,7 +133,7 @@ public:
   }
   bool isPrimary() const override
   {
-    return true;
+    return m_primary;
   }
   std::string getSecureInputApp() const override
   {
@@ -139,6 +151,27 @@ protected:
   void handleSystemEvent(const Event &) override
   {
   }
+
+private:
+  bool m_primary;
+};
+
+class CaptureOutputter : public ILogOutputter
+{
+public:
+  void open(const QString &) override
+  {
+  }
+  void close() override
+  {
+  }
+  bool write(LogLevel::Level, const QString &message) override
+  {
+    m_messages.append(message);
+    return true;
+  }
+
+  QStringList m_messages;
 };
 } // namespace
 
@@ -153,6 +186,38 @@ void PlatformScreenTests::needsInputFilterBeforeEnable_default_false()
   StubScreen screen;
   const IPlatformScreen &platformScreen = screen;
   QVERIFY(!platformScreen.needsInputFilterBeforeEnable());
+}
+
+void PlatformScreenTests::screenLeave_secondaryButtonHeld_releasesButton()
+{
+  auto *platform = new StubScreen(false);
+  deskflow::Screen screen(platform, nullptr);
+  screen.enter(0);
+  screen.mouseDown(kButtonLeft);
+  screen.mouseDown(kButtonRight);
+  screen.mouseUp(kButtonRight);
+  platform->m_buttons.clear();
+
+  QVERIFY(screen.leave());
+
+  // only the button still held is released
+  const std::vector<std::pair<ButtonID, bool>> expected{{kButtonLeft, false}};
+  QCOMPARE(platform->m_buttons, expected);
+}
+
+void PlatformScreenTests::screenReconfigure_logsCurrentSides()
+{
+  CaptureOutputter outputter;
+  m_log.insert(&outputter);
+  m_log.setFilter(LogLevel::Level::Debug);
+  deskflow::Screen screen(new StubScreen(true), nullptr);
+
+  screen.reconfigure(static_cast<uint32_t>(DirectionMask::LeftMask));
+  screen.reconfigure(static_cast<uint32_t>(DirectionMask::RightMask));
+
+  m_log.remove(&outputter);
+  QVERIFY(!outputter.m_messages.filter("active sides: L (").isEmpty());
+  QVERIFY(!outputter.m_messages.filter("active sides: R (").isEmpty());
 }
 
 QTEST_MAIN(PlatformScreenTests)

@@ -149,12 +149,12 @@ bool ClientProxy1_0::parseHandshakeMessage(const uint8_t *code)
 {
   if (memcmp(code, kMsgCNoop, 4) == 0) {
     // discard no-ops
-    LOG_VERBOSE("no-op from", getName().c_str());
+    LOG_VERBOSE("no-op from \"%s\"", getName().c_str());
     return true;
   } else if (memcmp(code, kMsgDInfo, 4) == 0) {
-    // future messages get parsed by parseMessage
-    m_parser = &ClientProxy1_0::parseMessage;
     if (recvInfo()) {
+      // future messages get parsed by parseMessage
+      m_parser = &ClientProxy1_0::parseMessage;
       m_events->addEvent(Event(EventTypes::ClientProxyReady, getEventTarget()));
       addHeartbeatTimer();
       return true;
@@ -173,7 +173,7 @@ bool ClientProxy1_0::parseMessage(const uint8_t *code)
     return false;
   } else if (memcmp(code, kMsgCNoop, 4) == 0) {
     // discard no-ops
-    LOG_VERBOSE("no-op from", getName().c_str());
+    LOG_VERBOSE("no-op from \"%s\"", getName().c_str());
     return true;
   } else if (memcmp(code, kMsgCClipboard, 4) == 0) {
     return recvGrabClipboard();
@@ -349,7 +349,7 @@ void ClientProxy1_0::resetOptions()
 
 void ClientProxy1_0::setOptions(const OptionsList &options)
 {
-  LOG_VERBOSE("send set options to \"%s\" size=%d", getName().c_str(), options.size());
+  LOG_VERBOSE("send set options to \"%s\" size=%zu", getName().c_str(), options.size());
   if (options.size() % 2 != 0) {
     LOG_ERR("options are the incorrect size, not sending");
     return;

@@ -28,11 +28,12 @@ void XWindowsClipboardTests::defaultCtor()
   QCOMPARE(None, clipboard.error());
 }
 
-// Only work on XWindows
-#if !WINAPI_LIBEI && !WINAPI_PORTAL
 void XWindowsClipboardTests::initTestCase()
 {
   m_display = XOpenDisplay(nullptr);
+  if (!m_display)
+    return;
+
   int screen = DefaultScreen(m_display);
   Window root = XRootWindow(m_display, screen);
 
@@ -46,12 +47,19 @@ void XWindowsClipboardTests::initTestCase()
 
 void XWindowsClipboardTests::cleanupTestCase()
 {
+  if (!m_display)
+    return;
+
+  m_clipboard.reset();
   XDestroyWindow(m_display, m_window);
   XCloseDisplay(m_display);
 }
 
 void XWindowsClipboardTests::open()
 {
+  if (!m_display)
+    QSKIP("needs an X server");
+
   m_clipboard = std::make_unique<XWindowsClipboard>(m_display, m_window, 0);
   QVERIFY(m_clipboard->open(0));
   QVERIFY(m_clipboard->empty());
@@ -59,19 +67,22 @@ void XWindowsClipboardTests::open()
 
 void XWindowsClipboardTests::singleFormat()
 {
+  if (!m_display)
+    QSKIP("needs an X server");
+
   auto &clipboard = getClipboard();
   QVERIFY(clipboard.empty());
-  clipboard.add(XWindowsClipboard::kText, m_testString);
-  QVERIFY(!clipboard.has(XWindowsClipboard::kText));
-  QCOMPARE(clipboard.get(XWindowsClipboard::kText), m_testString);
+  clipboard.add(IClipboard::Format::Text, m_testString);
+  QVERIFY(clipboard.has(IClipboard::Format::Text));
+  QCOMPARE(clipboard.get(IClipboard::Format::Text), m_testString);
 
-  clipboard.add(XWindowsClipboard::kText, m_testString2);
-  QCOMPARE(clipboard.get(XWindowsClipboard::kText), m_testString2);
+  clipboard.add(IClipboard::Format::Text, m_testString2);
+  QCOMPARE(clipboard.get(IClipboard::Format::Text), m_testString2);
 }
 
 XWindowsClipboard &XWindowsClipboardTests::getClipboard()
 {
   return *m_clipboard;
 }
-#endif
+
 QTEST_MAIN(XWindowsClipboardTests)

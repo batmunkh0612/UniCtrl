@@ -24,6 +24,17 @@ private Q_SLOTS:
   void keyUp();
   void isValidName_data();
   void isValidName();
+  void handshakeInfo_readiesClient();
+  void handshakeInfo_retriesAfterInvalidShape();
+  void info_afterHandshake_changesShape();
+  void grabClipboard_postsGrab();
+  void unknownMessage_isSkipped();
+  void truncatedCode_disconnects();
+  void oversizedString_disconnects();
+  void clipboardTransfer_postsChange_data();
+  void clipboardTransfer_postsChange();
+  void clipboardTransfer_overLimit_isDropped();
+  void clientClipboard_reachesServerDesktop();
 
 private:
   Log m_log;

@@ -240,8 +240,6 @@ void OSXScreen::getCursorPos(int32_t &x, int32_t &y) const
 
 void OSXScreen::reconfigure(uint32_t activeSides)
 {
-  const static auto sidesText = sidesMaskToString(activeSides);
-  LOG_DEBUG("active sides: %s (0x%02x)", sidesText.c_str(), activeSides);
   m_activeSides = activeSides;
 }
 
@@ -1554,7 +1552,7 @@ OSXScreen::handleCGInputEventSecondary(CGEventTapProxy proxy, CGEventType type, 
     CGPoint pos = CGEventGetLocation(event);
     if (pos.x != screen->m_xCenter || pos.y != screen->m_yCenter) {
 
-      LOG_DEBUG("show cursor on secondary, type=%d pos=%d,%d", type, pos.x, pos.y);
+      LOG_DEBUG("show cursor on secondary, type=%d pos=%.0f,%.0f", type, pos.x, pos.y);
       screen->showCursor();
     }
   }

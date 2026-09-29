@@ -192,13 +192,15 @@ void PortalClipboard::claimOwnership(EiClipboard *cache, XdpSession *session)
   if (!cache || !session)
     return;
 
-  cache->open(0);
+  Clipboard snapshot;
+  cache->copyTo(&snapshot);
+  snapshot.open(0);
   QVarLengthArray<const char *, std::size(kSupportedMimes) + 1> mimeTypes;
   for (const auto &entry : kSupportedMimes) {
-    if (cache->has(entry.format))
+    if (snapshot.has(entry.format))
       mimeTypes.append(entry.mime);
   }
-  cache->close();
+  snapshot.close();
 
   if (mimeTypes.isEmpty()) {
     LOG_DEBUG("clipboard cache empty, nothing to claim");
@@ -221,12 +223,13 @@ void PortalClipboard::serveSelectionTransfer(EiClipboard *cache, XdpSession *ses
     return;
   }
 
-  cache->open(0);
+  Clipboard snapshot;
+  cache->copyTo(&snapshot);
+  snapshot.open(0);
   QByteArray raw;
-  const bool hasFormat = cache->has(requested->format);
-  if (hasFormat)
-    raw = QByteArray::fromStdString(cache->get(requested->format));
-  cache->close();
+  if (snapshot.has(requested->format))
+    raw = QByteArray::fromStdString(snapshot.get(requested->format));
+  snapshot.close();
 
   const auto data = encodeFormat(requested->format, raw);
   if (data.isEmpty()) {
@@ -319,11 +322,13 @@ bool PortalClipboard::readSelectionIntoCache(
     return false;
   }
 
-  cache->open(0);
-  cache->empty();
+  Clipboard fresh;
+  fresh.open(0);
+  fresh.empty();
   for (const auto &[format, data] : reads)
-    cache->add(format, data.toStdString());
-  cache->close();
+    fresh.add(format, data.toStdString());
+  fresh.close();
+  cache->copyFrom(&fresh);
 
   LOG_DEBUG("clipboard read local selection, formats: %lld", static_cast<long long>(reads.size()));
   return true;

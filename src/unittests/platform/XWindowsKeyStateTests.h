@@ -11,12 +11,16 @@
 
 #include <QTest>
 
+// not <X11/Xlib.h>: its None/Bool macros break headers included after this one
+using Display = struct _XDisplay;
+
 class XWindowsKeyStateTests : public QObject
 {
   Q_OBJECT
 
 private Q_SLOTS:
   void initTestCase();
+  void cleanupTestCase();
   void sensitivityFromKeysyms_letter_shiftAndCapsLock();
   void sensitivityFromKeysyms_lowercaseOnly_fillsUppercase();
   void sensitivityFromKeysyms_altGrLevels_altGr();
@@ -30,4 +34,6 @@ private Q_SLOTS:
 private:
   Arch m_arch;
   Log m_log;
+  // one connection for the whole run: Xvfb resets when its last client leaves, and a reopen can race that reset
+  Display *m_display = nullptr;
 };

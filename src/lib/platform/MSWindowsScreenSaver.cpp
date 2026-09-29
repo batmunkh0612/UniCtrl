@@ -176,20 +176,6 @@ void MSWindowsScreenSaver::watchDesktop()
   m_watch = new Thread(new TMethodJob<MSWindowsScreenSaver>(this, &MSWindowsScreenSaver::watchDesktopThread));
 }
 
-void MSWindowsScreenSaver::watchProcess(HANDLE process)
-{
-  // stop watching previous process/desktop
-  unwatchProcess();
-
-  // watch new process in another thread
-  if (process != nullptr) {
-    LOG_DEBUG("watching screen saver process");
-    m_process = process;
-    m_active = true;
-    m_watch = new Thread(new TMethodJob<MSWindowsScreenSaver>(this, &MSWindowsScreenSaver::watchProcessThread));
-  }
-}
-
 void MSWindowsScreenSaver::unwatchProcess()
 {
   if (m_watch != nullptr) {
@@ -199,10 +185,6 @@ void MSWindowsScreenSaver::unwatchProcess()
     delete m_watch;
     m_watch = nullptr;
     m_active = false;
-  }
-  if (m_process != nullptr) {
-    CloseHandle(m_process);
-    m_process = nullptr;
   }
 }
 
@@ -228,22 +210,6 @@ void MSWindowsScreenSaver::watchDesktopThread(const void *)
   }
 }
 
-void MSWindowsScreenSaver::watchProcessThread(const void *)
-{
-  for (;;) {
-    Thread::testCancel();
-    if (WaitForSingleObject(m_process, 50) == WAIT_OBJECT_0) {
-      // process terminated
-      LOG_DEBUG("screen saver died");
-
-      // send screen saver deactivation message
-      m_active = false;
-      PostThreadMessage(m_threadID, m_msg, m_wParam, m_lParam);
-      return;
-    }
-  }
-}
-
 void MSWindowsScreenSaver::setSecure(bool secure, bool saveSecureAsInt)
 {
   HKEY hkey = ArchMiscWindows::addKey(HKEY_CURRENT_USER, g_pathScreenSaverIsSecure);
@@ -254,7 +220,7 @@ void MSWindowsScreenSaver::setSecure(bool secure, bool saveSecureAsInt)
   if (saveSecureAsInt) {
     ArchMiscWindows::setValue(hkey, g_isSecureNT, secure ? 1 : 0);
   } else {
-    ArchMiscWindows::setValue(hkey, g_isSecureNT, secure ? "1" : "0");
+    ArchMiscWindows::setValue(hkey, g_isSecureNT, secure ? L"1" : L"0");
   }
 
   ArchMiscWindows::closeKey(hkey);

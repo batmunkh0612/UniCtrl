@@ -102,7 +102,7 @@ void XWindowsClipboard::addRequest(Window owner, Window requestor, Atom target, 
   bool success = false;
   if (owner == m_window) {
     LOG_VERBOSE(
-        "request for clipboard %d, target %s by 0x%08x (property=%s)", m_selection,
+        "request for clipboard %lu, target %s by 0x%08lx (property=%s)", m_selection,
         XWindowsUtil::atomToString(m_display, target).c_str(), requestor,
         XWindowsUtil::atomToString(m_display, property).c_str()
     );
@@ -118,7 +118,7 @@ void XWindowsClipboard::addRequest(Window owner, Window requestor, Atom target, 
         success = true;
       }
     } else {
-      LOG_VERBOSE("clipboard not owned at time %d", time);
+      LOG_VERBOSE("clipboard not owned at time %lu", time);
     }
   }
 
@@ -188,7 +188,7 @@ bool XWindowsClipboard::processRequest(Window requestor, ::Time /*time*/, Atom p
     return false;
   }
   LOG_VERBOSE(
-      "received property %s delete from 0x08%x", XWindowsUtil::atomToString(m_display, property).c_str(), requestor
+      "received property %s delete from 0x%08lx", XWindowsUtil::atomToString(m_display, property).c_str(), requestor
   );
 
   // find the property in the known requests.  it should be the
@@ -273,7 +273,7 @@ void XWindowsClipboard::add(Format format, const std::string &data)
   assert(m_open);
   assert(m_owner);
 
-  LOG_DEBUG("add %d bytes to clipboard %d format: %d", data.size(), m_id, format);
+  LOG_DEBUG("add %zu bytes to clipboard %d format: %d", data.size(), m_id, static_cast<int>(format));
 
   const auto formatID = static_cast<int>(format);
   m_data[formatID] = data;
@@ -509,7 +509,7 @@ void XWindowsClipboard::icccmFillCache()
     m_data[formatID] = converter->toIClipboard(targetData);
     m_added[formatID] = true;
     LOG_DEBUG(
-        "added format %d for target %s (%u %s)", formatID, XWindowsUtil::atomToString(m_display, target).c_str(),
+        "added format %d for target %s (%zu %s)", formatID, XWindowsUtil::atomToString(m_display, target).c_str(),
         targetData.size(), targetData.size() == 1 ? "byte" : "bytes"
     );
   }
@@ -553,7 +553,7 @@ bool XWindowsClipboard::motifLockClipboard() const
   // fail if anybody owns the lock (even us, so this is non-recursive)
   Window lockOwner = XGetSelectionOwner(m_display, m_atomMotifClipLock);
   if (lockOwner != None) {
-    LOG_VERBOSE("motif lock owner 0x%08x", lockOwner);
+    LOG_VERBOSE("motif lock owner 0x%08lx", lockOwner);
     return false;
   }
 
@@ -565,7 +565,7 @@ bool XWindowsClipboard::motifLockClipboard() const
   XSetSelectionOwner(m_display, m_atomMotifClipLock, m_window, time);
   lockOwner = XGetSelectionOwner(m_display, m_atomMotifClipLock);
   if (lockOwner != m_window) {
-    LOG_VERBOSE("motif lock owner 0x%08x", lockOwner);
+    LOG_VERBOSE("motif lock owner 0x%08lx", lockOwner);
     return false;
   }
 
@@ -908,14 +908,16 @@ bool XWindowsClipboard::sendReply(Reply *reply)
 
   // bail out immediately if reply is done
   if (reply->m_done) {
-    LOG_VERBOSE("clipboard: finished reply to 0x%08x,%d,%d", reply->m_requestor, reply->m_target, reply->m_property);
+    LOG_VERBOSE("clipboard: finished reply to 0x%08lx,%lu,%lu", reply->m_requestor, reply->m_target, reply->m_property);
     return true;
   }
 
   // start in failed state if property is None
   bool failed = (reply->m_property == None);
   if (!failed) {
-    LOG_VERBOSE("clipboard: setting property on 0x%08x,%d,%d", reply->m_requestor, reply->m_target, reply->m_property);
+    LOG_VERBOSE(
+        "clipboard: setting property on 0x%08lx,%lu,%lu", reply->m_requestor, reply->m_target, reply->m_property
+    );
 
     // send using INCR if already sending incrementally or if reply
     // is too large, otherwise just send it.
@@ -962,7 +964,9 @@ bool XWindowsClipboard::sendReply(Reply *reply)
   // the final zero-length property.
   // FIXME -- how do you gracefully cancel an incremental transfer?
   if (failed) {
-    LOG_VERBOSE("clipboard: sending failure to 0x%08x,%d,%d", reply->m_requestor, reply->m_target, reply->m_property);
+    LOG_VERBOSE(
+        "clipboard: sending failure to 0x%08lx,%lu,%lu", reply->m_requestor, reply->m_target, reply->m_property
+    );
     reply->m_done = true;
     if (reply->m_property != None) {
       XWindowsUtil::ErrorLock lock(m_display);
@@ -990,7 +994,7 @@ bool XWindowsClipboard::sendReply(Reply *reply)
     return false;
   }
 
-  LOG_VERBOSE("clipboard: sending notify to 0x%08x,%d,%d", reply->m_requestor, reply->m_target, reply->m_property);
+  LOG_VERBOSE("clipboard: sending notify to 0x%08lx,%lu,%lu", reply->m_requestor, reply->m_target, reply->m_property);
   reply->m_replied = true;
 
   // nothing to log
@@ -1010,7 +1014,7 @@ bool XWindowsClipboard::sendReply(Reply *reply)
   XWindowsUtil::ErrorLock lock(m_display);
   int n;
   Atom *props = XListProperties(m_display, reply->m_requestor, &n);
-  LOG_VERBOSE("properties of 0x%08x:", reply->m_requestor);
+  LOG_VERBOSE("properties of 0x%08lx:", reply->m_requestor);
   for (int i = 0; i < n; ++i) {
     Atom target;
     std::string data;
@@ -1152,7 +1156,7 @@ bool XWindowsClipboard::CICCCMGetClipboard::readClipboard(
   assert(data != nullptr);
 
   LOG_VERBOSE(
-      "request selection=%s, target=%s, window=%x", XWindowsUtil::atomToString(display, selection).c_str(),
+      "request selection=%s, target=%s, window=%lx", XWindowsUtil::atomToString(display, selection).c_str(),
       XWindowsUtil::atomToString(display, target).c_str(), m_requestor
   );
 
@@ -1333,7 +1337,7 @@ bool XWindowsClipboard::CICCCMGetClipboard::processEvent(Display *display, const
 
     // note if this is the final chunk
     if (m_data->size() == oldSize) {
-      LOG_VERBOSE("  INCR final chunk: %d bytes total", m_data->size());
+      LOG_VERBOSE("  INCR final chunk: %zu bytes total", m_data->size());
       m_done = true;
     }
   }
@@ -1346,7 +1350,7 @@ bool XWindowsClipboard::CICCCMGetClipboard::processEvent(Display *display, const
   }
 
   // this event has been processed
-  LOGC(!m_incr, (CLOG_VERBOSE "  got data, %d bytes", m_data->size()));
+  LOGC(!m_incr, (CLOG_VERBOSE "  got data, %zu bytes", m_data->size()));
   return true;
 }
 

@@ -18,6 +18,13 @@
 #define CLOG (Log::getInstance())
 #define BYE "\nTry `%s --help' for more information."
 
+#if defined(__GNUC__) || defined(__clang__)
+// the implicit this is argument 1
+#define DESKFLOW_PRINTF_FORMAT(fmt, args) __attribute__((format(printf, fmt, args)))
+#else
+#define DESKFLOW_PRINTF_FORMAT(fmt, args)
+#endif
+
 class ILogOutputter;
 class Thread;
 
@@ -101,7 +108,8 @@ public:
   preceded by the filename and line number.  If \c file is nullptr then
   neither the file nor the line are printed.
   */
-  void print(const char *file, int line, const char *format, ...);
+  void
+  print(const char *file, int line, LogLevel::Level priority, const char *format, ...) DESKFLOW_PRINTF_FORMAT(5, 6);
 
   //! Get the minimum priority level.
   LogLevel::Level getFilter() const;
@@ -189,20 +197,15 @@ otherwise it expands to a call that doesn't.
 #define CLOG_TRACE __FILE__, __LINE__,
 #endif
 
-// the CLOG_* defines are line and file plus %z and an octal number (060=0,
-// 071=9), but the limitation is that once we run out of numbers at either
-// end, then we resort to using non-numerical chars. this still works (since
-// to deduce the number we subtract octal \060, so '/' is -1, and ':' is 10
-
-// Priority tag used as the first three bytes of a format string. Log::print
-// reads fmt[2] - '0' to recover the level, so the escape must be ASCII '0'-'9'.
-#define CLOG_TAG_PRINT "%z\057" // char is '/'
-#define CLOG_TAG_CRIT "%z\060"  // char is '0'
-#define CLOG_TAG_ERR "%z\061"
-#define CLOG_TAG_WARN "%z\062"
-#define CLOG_TAG_INFO "%z\063"
-#define CLOG_TAG_DEBUG "%z\064"
-#define CLOG_TAG_VERBOSE "%z\065"
+// Each CLOG_* expands to the file, line and priority arguments of Log::print, so the format string that follows
+// is a plain printf format the compiler checks.
+#define CLOG_TAG_PRINT LogLevel::Level::Print,
+#define CLOG_TAG_CRIT LogLevel::Level::Fatal,
+#define CLOG_TAG_ERR LogLevel::Level::Error,
+#define CLOG_TAG_WARN LogLevel::Level::Warning,
+#define CLOG_TAG_INFO LogLevel::Level::Info,
+#define CLOG_TAG_DEBUG LogLevel::Level::Debug,
+#define CLOG_TAG_VERBOSE LogLevel::Level::Verbose,
 
 #define CLOG_PRINT CLOG_TRACE CLOG_TAG_PRINT
 #define CLOG_CRIT CLOG_TRACE CLOG_TAG_CRIT

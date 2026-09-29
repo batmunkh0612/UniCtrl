@@ -19,10 +19,12 @@
 #include "net/TSocketMultiplexerMethodJob.h"
 #include <net/SslLogger.h>
 
+#include <algorithm>
 #include <cstring>
 #include <iterator>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <new>
 #include <openssl/err.h>
 #include <openssl/ssl.h>
@@ -34,6 +36,7 @@
 // SecureSocket
 //
 static const std::size_t s_maxInputBufferSize = 1024 * 1024;
+static const uint32_t s_maxSecureWriteSize = 1024 * 1024;
 
 struct Ssl
 {
@@ -162,12 +165,16 @@ SecureSocket::SecureSocket(
 
 SecureSocket::~SecureSocket()
 {
+  // connect() handles this on our own target; a queued connect event must not reach a dead socket.
+  // Removed once freeSSL() has stopped the multiplexer, which could otherwise post another.
   freeSSL();
+  getEvents()->removeHandler(EventTypes::DataSocketConnected, getEventTarget());
 }
 
 void SecureSocket::close()
 {
   freeSSL();
+  getEvents()->removeHandler(EventTypes::DataSocketConnected, getEventTarget());
   TCPSocket::close();
 }
 
@@ -284,7 +291,8 @@ TCPSocket::JobResult SecureSocket::doWrite()
   if (m_writeRetry) {
     bufferSize = m_writeRetrySize;
   } else {
-    bufferSize = m_outputBuffer.getSize();
+    // bounded so a large clipboard still shows the peer taking output as it goes
+    bufferSize = static_cast<int>(std::min<uint32_t>(m_outputBuffer.getSize(), s_maxSecureWriteSize));
     if (bufferSize != 0) {
       // SSL_write retries must pass the same bytes, so they are copied out of the output buffer
       const auto *data = static_cast<const uint8_t *>(m_outputBuffer.peek(bufferSize));
@@ -327,8 +335,6 @@ TCPSocket::JobResult SecureSocket::doWrite()
 
 int SecureSocket::secureRead(void *buffer, int size, int &read)
 {
-  std::scoped_lock ssl_lock{ssl_mutex_};
-
   if (!m_ssl) {
     return -1;
   }
@@ -358,8 +364,6 @@ int SecureSocket::secureRead(void *buffer, int size, int &read)
 
 int SecureSocket::secureWrite(const void *buffer, int size, int &wrote)
 {
-  std::scoped_lock ssl_lock{ssl_mutex_};
-
   if (!m_ssl) {
     return -1;
   }
@@ -396,16 +400,18 @@ bool SecureSocket::isSecureReady() const
 void SecureSocket::initSsl(bool server)
 {
   Lock lock(&getMutex());
-  std::scoped_lock ssl_lock{ssl_mutex_};
-
   m_ssl = std::make_unique<Ssl>();
   m_server = server;
 }
 
 bool SecureSocket::loadCertificate(const QString &filename)
 {
-  std::scoped_lock ssl_lock{ssl_mutex_};
+  Lock lock(&getMutex());
+  return loadCertificateLocked(filename);
+}
 
+bool SecureSocket::loadCertificateLocked(const QString &filename)
+{
   SSL_CTX *context = sharedContext(filename, m_server, m_securityLevel);
   if (context == nullptr) {
     return false;
@@ -431,12 +437,11 @@ void SecureSocket::freeSSL()
   // take socket from multiplexer ASAP otherwise the race condition
   // could cause events to get called on a dead object. TCPSocket
   // will do this, too, but the double-call is harmless.
-  // Lock order is job list -> m_mutex -> ssl_mutex_ (the order the
-  // multiplexer thread uses), so the job goes before any lock is taken.
+  // The multiplexer thread takes its job list before our mutex, so the
+  // job goes before the mutex is taken.
   setJob(nullptr);
 
   Lock lock(&getMutex());
-  std::scoped_lock ssl_lock{ssl_mutex_};
 
   isFatal(true);
   m_secureReady = false;
@@ -458,8 +463,6 @@ void SecureSocket::freeSSL()
 
 int SecureSocket::secureAccept(int socket)
 {
-  std::scoped_lock ssl_lock{ssl_mutex_};
-
   createSSL();
 
   // set connection socket to SSL state
@@ -510,14 +513,12 @@ int SecureSocket::secureAccept(int socket)
 int SecureSocket::secureConnect(int socket)
 {
   // the certificate is only needed for the first handshake step, not every retry
-  if (m_ssl->m_ssl == nullptr && !loadCertificate(Settings::value(Settings::Security::Certificate).toString())) {
+  if (m_ssl->m_ssl == nullptr && !loadCertificateLocked(Settings::value(Settings::Security::Certificate).toString())) {
     LOG_ERR("could not load client certificates");
     disconnect();
     sendConnectionFailedEvent("could not load client certificate");
     return -1;
   }
-
-  std::scoped_lock ssl_lock{ssl_mutex_};
 
   createSSL();
 
@@ -698,7 +699,9 @@ bool SecureSocket::verifyCertFingerprint(const QString &FingerprintDatabasePath)
   }
 
   if (!emptyDB) {
-    LOG_DEBUG("read %d fingerprint(s) from file: %s", db.fingerprints().size(), qPrintable(path));
+    LOG_DEBUG(
+        "read %lld fingerprint(s) from file: %s", static_cast<long long>(db.fingerprints().size()), qPrintable(path)
+    );
   }
 
   if (!db.isTrusted(sha256)) {

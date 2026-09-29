@@ -20,6 +20,9 @@
 #include "server/ClientProxy.h"
 #include "server/ClientProxyUnknown.h"
 
+#include <algorithm>
+#include <utility>
+
 //
 // ClientListener
 //
@@ -81,6 +84,9 @@ void ClientListener::start()
   m_events->addHandler(EventTypes::ListenSocketConnecting, m_listen->getEventTarget(), [this](const auto &) {
     handleClientConnecting();
   });
+  m_events->addHandler(EventTypes::ListenSocketError, m_listen->getEventTarget(), [this](const auto &) {
+    handleListenError();
+  });
 
   // bind listen address
   LOG_VERBOSE("binding listen socket");
@@ -93,8 +99,7 @@ void ClientListener::stop()
   LOG_VERBOSE("stop listening for clients");
 
   // discard already connected clients
-  for (auto index = m_newClients.begin(); index != m_newClients.end(); ++index) {
-    ClientProxyUnknown *client = *index;
+  for (const auto &[client, address] : m_newClients) {
     m_events->removeHandler(ClientProxyUnknownSuccess, client);
     m_events->removeHandler(ClientProxyUnknownFailure, client);
     m_events->removeHandler(ClientProxyDisconnected, client);
@@ -108,7 +113,7 @@ void ClientListener::stop()
     client = getNextClient();
   }
 
-  m_events->removeHandler(ListenSocketConnecting, m_listen->getEventTarget());
+  cancelListenRetry();
   cleanupListenSocket();
   cleanupClientSockets();
 }
@@ -133,6 +138,11 @@ void ClientListener::handleClientConnecting()
 
   if (m_clientSockets.size() + m_newClients.size() >= s_maxPendingClients) {
     LOG_WARN("too many pending client connections, refusing new connection");
+    return;
+  }
+  if (const auto &address = socket->getPeerAddress();
+      !address.empty() && pendingFrom(address) >= s_maxPendingPerAddress) {
+    LOG_WARN("too many pending connections from %s, refusing new connection", address.c_str());
     return;
   }
 
@@ -165,11 +175,58 @@ void ClientListener::handleClientConnecting()
   }
 }
 
+void ClientListener::handleListenError()
+{
+  // the failed socket stopped polling, so replace it or no client can ever connect again
+  LOG_WARN("listening socket failed, listening again in %.0f seconds", s_listenRetryDelay);
+  cleanupListenSocket();
+  scheduleListenRetry();
+}
+
+void ClientListener::scheduleListenRetry()
+{
+  // delayed so a socket that keeps failing does not spin through the event queue
+  m_listenRetry = m_events->newOneShotTimer(s_listenRetryDelay, this);
+  m_events->addHandler(EventTypes::Timer, this, [this](const auto &) { retryListen(); });
+}
+
+void ClientListener::retryListen()
+{
+  cancelListenRetry();
+  try {
+    start();
+    LOG_INFO("listening for clients again");
+  } catch (const BaseException &e) {
+    LOG_ERR("could not listen again: %s", e.what());
+    cleanupListenSocket();
+    scheduleListenRetry();
+  }
+}
+
+void ClientListener::cancelListenRetry()
+{
+  if (m_listenRetry != nullptr) {
+    m_events->removeHandler(EventTypes::Timer, this);
+    m_events->deleteTimer(std::exchange(m_listenRetry, nullptr));
+  }
+}
+
+std::size_t ClientListener::pendingFrom(const std::string &address) const
+{
+  const auto sockets = std::ranges::count_if(m_clientSockets, [&address](const auto &entry) {
+    return entry.first->getPeerAddress() == address;
+  });
+  const auto clients =
+      std::ranges::count_if(m_newClients, [&address](const auto &entry) { return entry.second == address; });
+  return static_cast<std::size_t>(sockets + clients);
+}
+
 void ClientListener::handleClientAccepted(IDataSocket *socket)
 {
   LOG_INFO("accepted client connection");
 
   // the stream filter adopts the socket, so from here on the client proxy owns it
+  const auto address = socket->getPeerAddress();
   forgetClientSocket(socket);
   deskflow::IStream *stream = new PacketStreamFilter(m_events, socket, true);
   assert(m_server != nullptr);
@@ -177,7 +234,7 @@ void ClientListener::handleClientAccepted(IDataSocket *socket)
   // create proxy for unknown client
   auto *client = new ClientProxyUnknown(stream, 30.0, m_server, m_events);
 
-  m_newClients.insert(client);
+  m_newClients.emplace(client, address);
 
   // watch for events from unknown client
   m_events->addHandler(EventTypes::ClientProxyUnknownSuccess, client, [this, client](const auto &) {
@@ -248,6 +305,9 @@ void ClientListener::removeClientSocket(IDataSocket *socket)
 
 void ClientListener::cleanupListenSocket()
 {
+  if (m_listen) {
+    m_events->removeHandlers(m_listen->getEventTarget());
+  }
   m_listen.reset();
 }
 

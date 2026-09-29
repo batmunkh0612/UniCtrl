@@ -397,6 +397,7 @@ void PortalInputCapture::handleSetPointerBarriers(const GObject *, GAsyncResult 
           LOG_WARN("failed to apply barrier %d (%d/%d-%d/%d)", id, x1, y1, x2, y2);
           g_object_unref(*elem);
           m_barriers.erase(elem);
+          std::scoped_lock lock{m_barrierMutex};
           std::erase_if(m_barrierInfo, [id](const auto &info) { return info.id == id; });
           break;
         }
@@ -415,6 +416,7 @@ PortalInputCapture::mapPortalActivationToScreenPosition(guint barrierId, double 
   auto x = static_cast<int>(rawX);
   auto y = static_cast<int>(rawY);
 
+  std::scoped_lock lock{m_barrierMutex};
   const auto it = std::ranges::find_if(m_barrierInfo, [barrierId](const auto &info) { return info.id == barrierId; });
   if (it == m_barrierInfo.end()) {
     LOG_DEBUG("activated barrier %u is not in the current pointer barrier set", barrierId);
@@ -474,6 +476,7 @@ std::pair<double, double> PortalInputCapture::mapPortalReleasePosition(double x,
   const auto screenRight = screenX + screenW - 1;
   const auto screenBottom = screenY + screenH - 1;
   const auto jumpZoneSize = m_screen->getJumpZoneSize();
+  std::scoped_lock lock{m_barrierMutex};
   Bounds portalBounds;
   if (!getPortalBounds(portalBounds)) {
     return {x, y};
@@ -653,7 +656,7 @@ void PortalInputCapture::disable()
 
 void PortalInputCapture::release()
 {
-  LOG_DEBUG("releasing input capture session, id=%d", m_activationId);
+  LOG_DEBUG("releasing input capture session, id=%u", m_activationId.load());
   xdp_input_capture_session_release(m_session, m_activationId);
   m_isActive = false;
 }
@@ -662,7 +665,8 @@ void PortalInputCapture::release(double x, double y)
 {
   const auto [mappedX, mappedY] = mapPortalReleasePosition(x, y);
   LOG_DEBUG(
-      "releasing input capture session, id=%d x=%.1f y=%.1f mapped=%.1f,%.1f", m_activationId, x, y, mappedX, mappedY
+      "releasing input capture session, id=%u x=%.1f y=%.1f mapped=%.1f,%.1f", m_activationId.load(), x, y, mappedX,
+      mappedY
   );
   xdp_input_capture_session_release_at(m_session, m_activationId, mappedX, mappedY);
   m_isActive = false;
@@ -770,6 +774,7 @@ void PortalInputCapture::handleZonesChanged(XdpInputCaptureSession *session, con
   for (auto b : m_barriers)
     g_object_unref(b);
   m_barriers.clear();
+  std::unique_lock lock{m_barrierMutex};
   m_barrierInfo.clear();
 
   const auto activeSides = m_screen->activeSides();
@@ -839,6 +844,7 @@ void PortalInputCapture::handleZonesChanged(XdpInputCaptureSession *session, con
     }
     zones = zones->next;
   }
+  lock.unlock();
 
   GList *list = nullptr;
   for (auto const &b : m_barriers) {

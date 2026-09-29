@@ -58,14 +58,9 @@ bool hasEnabledAdminGroup(HANDLE token)
   return false;
 }
 
-// SYSTEM tokens have the Administrators group enabled, so this covers SYSTEM too.
-bool isAdminToken(HANDLE token)
+// UAC gives admins a filtered token where Administrators is deny-only; such a caller is not elevated.
+bool isFilteredAdminToken(HANDLE token)
 {
-  if (hasEnabledAdminGroup(token)) {
-    return true;
-  }
-
-  // UAC gives admins a filtered token where Administrators is deny-only, so check the full linked token.
   TOKEN_ELEVATION_TYPE elevationType{};
   DWORD size = 0;
   if (!GetTokenInformation(token, TokenElevationType, &elevationType, sizeof(elevationType), &size) ||
@@ -147,7 +142,7 @@ void IpcServer::handleNewConnection()
   }
 
   LOG_DEBUG("%s ipc server got new connection", m_typeName.constData());
-  m_clients.insert(clientSocket);
+  m_clients.insert(clientSocket, Handshake::Pending);
 
   connect(clientSocket, &QLocalSocket::readyRead, this, &IpcServer::handleReadyRead);
   connect(clientSocket, &QLocalSocket::disconnected, this, &IpcServer::handleDisconnected);
@@ -160,13 +155,13 @@ void IpcServer::handleReadyRead()
   LOG_VERBOSE("%s ipc server ready to read data", m_typeName.constData());
 
   // Each message is delimited by a newline; an incomplete line stays in the socket buffer until the rest arrives.
-  while (clientSocket->canReadLine()) {
+  while (m_clients.contains(clientSocket) && clientSocket->canReadLine()) {
     auto messageData = clientSocket->readLine();
     messageData.chop(1);
     processMessage(clientSocket, QString::fromUtf8(messageData));
   }
 
-  if (clientSocket->bytesAvailable() > kMaxMessageSize) {
+  if (m_clients.contains(clientSocket) && clientSocket->bytesAvailable() > kMaxMessageSize) {
     LOG_WARN("%s ipc server got oversized message, disconnecting client", m_typeName.constData());
     m_clients.remove(clientSocket);
     clientSocket->abort();
@@ -195,50 +190,81 @@ void IpcServer::handleErrorOccurred()
   clientSocket->deleteLater();
 }
 
+void IpcServer::dropClient(QLocalSocket *clientSocket)
+{
+  // Forgotten first, so nothing more it sent is processed and nothing more is sent to it.
+  m_clients.remove(clientSocket);
+  clientSocket->flush();
+  clientSocket->disconnectFromServer();
+}
+
 void IpcServer::processMessage(QLocalSocket *clientSocket, const QString &message)
 {
   LOG_VERBOSE("%s ipc server got message: %s", m_typeName.constData(), message.toUtf8().constData());
   const auto parts = deskflow::ipc::splitMessage(message);
-  if (const auto &command = parts.at(0); command == QStringLiteral("hello")) {
-    if (parts.size() < 2) {
-      LOG_ERR("%s ipc client hello missing version", m_typeName.constData());
-      writeToClientSocket(clientSocket, "error=missing version");
-      clientSocket->flush();
-      clientSocket->disconnectFromServer();
-      return;
-    }
-
-    const auto versionId = QStringLiteral("%1+%2").arg(kVersion, kVersionGitSha);
-    const auto &clientVersion = parts.at(1);
-    LOG_DEBUG("%s ipc server got hello message (version: %s)", m_typeName.constData(), versionId.toUtf8().constData());
-
-    if (clientVersion != versionId) {
-      LOG_WARN(
-          "%s ipc client version mismatch (client: %s, server: %s)", m_typeName.constData(),
-          clientVersion.toUtf8().constData(), versionId.toUtf8().constData()
-      );
-      writeToClientSocket(clientSocket, QStringLiteral("versionMismatch=%1").arg(versionId));
-      clientSocket->flush();
-      return;
-    }
-
-    LOG_DEBUG("%s ipc server sending hello back", m_typeName.constData());
-    writeToClientSocket(clientSocket, QStringLiteral("hello=%1").arg(versionId));
-
-    // Replay messages that were queued before any clients connected.
-    LOG_VERBOSE("ipc server replaying %d pending messages", m_pendingMessages.size());
-    for (const auto &pending : std::as_const(m_pendingMessages)) {
-      LOG_VERBOSE("%s ipc server replaying: %s", m_typeName.constData(), pending.toUtf8().constData());
-      writeToClientSocket(clientSocket, pending);
-    }
-    m_pendingMessages.clear();
-  } else if (command == QStringLiteral("noop")) {
-    LOG_DEBUG("%s ipc server got noop message", m_typeName.constData());
-    writeToClientSocket(clientSocket, QStringLiteral("ok"));
-  } else {
-    processCommand(clientSocket, command, parts);
+  const auto &command = parts.at(0);
+  const auto handshake = m_clients.value(clientSocket);
+  if (command == QStringLiteral("hello")) {
+    processHello(clientSocket, parts);
+    return;
   }
 
+  if (command == QStringLiteral("noop")) {
+    LOG_DEBUG("%s ipc server got noop message", m_typeName.constData());
+    writeToClientSocket(clientSocket, QStringLiteral("ok"));
+  } else if (handshake == Handshake::Done ||
+             (handshake == Handshake::VersionMismatch && versionMismatchCommands().contains(command))) {
+    processCommand(clientSocket, command, parts);
+  } else {
+    LOG_WARN(
+        "%s ipc server refused command before a matching hello: %s", m_typeName.constData(),
+        command.toUtf8().constData()
+    );
+    writeToClientSocket(clientSocket, QStringLiteral("error=hello required"));
+  }
+
+  clientSocket->flush();
+}
+
+void IpcServer::processHello(QLocalSocket *clientSocket, const QStringList &parts)
+{
+  if (parts.size() < 2) {
+    LOG_ERR("%s ipc client hello missing version", m_typeName.constData());
+    writeToClientSocket(clientSocket, "error=missing version");
+    dropClient(clientSocket);
+    return;
+  }
+
+  const auto versionId = QStringLiteral("%1+%2").arg(kVersion, kVersionGitSha);
+  const auto &clientVersion = parts.at(1);
+  LOG_DEBUG("%s ipc server got hello message (version: %s)", m_typeName.constData(), versionId.toUtf8().constData());
+
+  if (clientVersion != versionId) {
+    LOG_WARN(
+        "%s ipc client version mismatch (client: %s, server: %s)", m_typeName.constData(),
+        clientVersion.toUtf8().constData(), versionId.toUtf8().constData()
+    );
+    writeToClientSocket(clientSocket, QStringLiteral("versionMismatch=%1").arg(versionId));
+    if (versionMismatchCommands().isEmpty()) {
+      dropClient(clientSocket);
+    } else {
+      m_clients.insert(clientSocket, Handshake::VersionMismatch);
+      clientSocket->flush();
+    }
+    return;
+  }
+
+  LOG_DEBUG("%s ipc server sending hello back", m_typeName.constData());
+  m_clients.insert(clientSocket, Handshake::Done);
+  writeToClientSocket(clientSocket, QStringLiteral("hello=%1").arg(versionId));
+
+  // Replay messages that were queued before any clients connected.
+  LOG_VERBOSE("ipc server replaying %lld pending messages", m_pendingMessages.size());
+  for (const auto &pending : std::as_const(m_pendingMessages)) {
+    LOG_VERBOSE("%s ipc server replaying: %s", m_typeName.constData(), pending.toUtf8().constData());
+    writeToClientSocket(clientSocket, pending);
+  }
+  m_pendingMessages.clear();
   clientSocket->flush();
 }
 
@@ -255,7 +281,17 @@ void IpcServer::broadcastCommand(const QString &command, const QString &args)
     return;
   }
 
-  if (m_clients.isEmpty()) {
+  // State is only for clients that completed the handshake, but any client may be waiting for the server to stop,
+  // such as a GUI of another version that asked this core to stop.
+  const auto toAll = command == QStringLiteral("bye");
+  QList<QLocalSocket *> ready;
+  for (const auto [client, handshake] : m_clients.asKeyValueRange()) {
+    if (handshake == Handshake::Done || toAll) {
+      ready.append(client);
+    }
+  }
+
+  if (ready.isEmpty()) {
     LOG_VERBOSE(
         "%s ipc server has no clients, message queued: %s", m_typeName.constData(), message.toUtf8().constData()
     );
@@ -272,10 +308,10 @@ void IpcServer::broadcastCommand(const QString &command, const QString &args)
   }
 
   LOG_VERBOSE(
-      "%s ipc server broadcasting message to %d clients: %s", m_typeName.constData(), m_clients.size(),
+      "%s ipc server broadcasting message to %lld clients: %s", m_typeName.constData(), ready.size(),
       message.toUtf8().constData()
   );
-  for (auto *client : std::as_const(m_clients)) {
+  for (auto *client : std::as_const(ready)) {
     writeToClientSocket(client, message);
     client->flush();
   }
@@ -309,7 +345,7 @@ void IpcServer::writeToClientSocket(QLocalSocket *&clientSocket, const QString &
 }
 
 #if defined(Q_OS_WIN)
-std::optional<IpcServer::PipeClient> IpcServer::pipeClient(const QLocalSocket *clientSocket)
+std::optional<IpcCaller> IpcServer::pipeCaller(const QLocalSocket *clientSocket)
 {
   // On Windows the socket descriptor is the server end of the named pipe.
   const auto pipe = reinterpret_cast<HANDLE>(clientSocket->socketDescriptor());
@@ -320,17 +356,19 @@ std::optional<IpcServer::PipeClient> IpcServer::pipeClient(const QLocalSocket *c
     return std::nullopt;
   }
 
-  PipeClient client;
-  client.sessionId = sessionId;
+  IpcCaller caller;
+  caller.sessionId = sessionId;
   if (HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, processId); process != nullptr) {
     if (HANDLE token = nullptr; OpenProcessToken(process, TOKEN_QUERY, &token)) {
-      client.isAdmin = isAdminToken(token);
-      client.userSid = tokenUserSid(token);
+      // SYSTEM and elevated admins have Administrators enabled in their own token.
+      caller.isAdmin = hasEnabledAdminGroup(token);
+      caller.isFilteredAdmin = !caller.isAdmin && isFilteredAdminToken(token);
+      caller.userSid = tokenUserSid(token);
       CloseHandle(token);
     }
     CloseHandle(process);
   }
-  return client;
+  return caller;
 }
 #endif
 

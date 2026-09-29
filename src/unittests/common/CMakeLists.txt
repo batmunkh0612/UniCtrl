@@ -35,3 +35,10 @@ create_test(
   SOURCE IpcUtilsTests.cpp
   WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/common"
 )
+
+create_test(
+  NAME FileTrustTests
+  DEPENDS common
+  SOURCE FileTrustTests.cpp
+  WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/common"
+)

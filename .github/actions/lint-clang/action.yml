@@ -16,65 +16,59 @@ runs:
       id: changes
       run: |
         file=clang-format.diff
-        diff=$(git diff | tee $file)
+        git diff > "$file"
 
-        if [ -z "$diff" ]; then
+        if [ ! -s "$file" ]; then
           echo "No changes detected"
           exit 0
         fi
 
-        echo "file=$file" >> $GITHUB_OUTPUT
-
-        {
-          echo "diff<<EOF"
-          cat $file
-          echo "EOF"
-        } >> $GITHUB_OUTPUT
-
+        echo "file=$file" >> "$GITHUB_OUTPUT"
       shell: bash
 
     - name: Upload to GitHub
       id: upload
-      if: steps.changes.outputs.diff
+      if: steps.changes.outputs.file
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
       with:
         name: clang-format-diff
         path: ${{ steps.changes.outputs.file }}
         if-no-files-found: error
 
+    # The diff is PR content, so it is copied from the file and never expanded by the shell
     - name: Set summary
       id: summary
-      if: steps.changes.outputs.diff
+      if: steps.changes.outputs.file
+      env:
+        DIFF_FILE: ${{ steps.changes.outputs.file }}
+        ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
       run: |
-        code_block="\`\`\`"
-
+        fence='```'
         clang_version=$(clang-format --version | sed -n 's/^.*version //p')
 
-        summary=$(cat <<EOF
-        ❌ \`clang-format\` \`v${clang_version}\`: It looks like your changes don't match our code style.
-
-        🛠️ Please either run \`clang-format -i\` on the file or apply this patch with \`git apply\`:
-
-        [\`${{ steps.changes.outputs.file }}\`](${{ steps.upload.outputs.artifact-url }})
-        $code_block diff
-        ${{ steps.changes.outputs.diff }}
-        $code_block
-
-        Hint: Install the right version of \`clang-format\`, e.g.: \`pipx install --global clang-format==${clang_version}\`
-        EOF
-        )
-        echo "$summary" >> $GITHUB_STEP_SUMMARY
-
-        pr_comment=$(cat <<EOF
-        ### Lint result
-        
-        $summary
-        EOF
-        )
+        summary=summary.md
+        {
+          echo "❌ \`clang-format\` \`v${clang_version}\`: It looks like your changes don't match our code style."
+          echo
+          echo "🛠️ Please either run \`clang-format -i\` on the file or apply this patch with \`git apply\`:"
+          echo
+          echo "[\`${DIFF_FILE}\`](${ARTIFACT_URL})"
+          echo "$fence diff"
+          cat "$DIFF_FILE"
+          echo "$fence"
+          echo
+          echo "Hint: Install the right version of \`clang-format\`, e.g.: \`pipx install --global clang-format==${clang_version}\`"
+        } > "$summary"
+        cat "$summary" >> "$GITHUB_STEP_SUMMARY"
 
         file="ci-summary.md"
-        echo "$pr_comment" | tee $file
-        echo "file=$file" >> $GITHUB_OUTPUT
+        {
+          echo "### Lint result"
+          echo
+          cat "$summary"
+        } > "$file"
+        cat "$file"
+        echo "file=$file" >> "$GITHUB_OUTPUT"
       shell: bash
 
     - name: Upload CI summary as artifact
@@ -86,6 +80,6 @@ runs:
         if-no-files-found: error
 
     - name: Fail if diff exists
-      if: steps.changes.outputs.diff
+      if: steps.changes.outputs.file
       run: exit 1
       shell: bash

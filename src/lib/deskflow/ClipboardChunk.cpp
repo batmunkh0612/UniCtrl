@@ -190,7 +190,7 @@ void ClipboardChunk::send(deskflow::IStream *stream, void *data)
     break;
 
   case ChunkType::DataChunk:
-    LOG_VERBOSE("sending clipboard chunk data: size=%i", dataChunk.size());
+    LOG_VERBOSE("sending clipboard chunk data: size=%zu", dataChunk.size());
     break;
 
   case ChunkType::DataEnd:

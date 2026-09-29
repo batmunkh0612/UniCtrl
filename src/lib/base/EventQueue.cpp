@@ -13,9 +13,8 @@
 #include "base/Log.h"
 #include "base/SimpleEventQueueBuffer.h"
 #include "common/ExitCodes.h"
-#include "mt/Lock.h"
-#include "mt/Mutex.h"
 
+#include <chrono>
 #include <stdexcept>
 
 #if defined(__APPLE__)
@@ -34,8 +33,6 @@ static void interrupt(Arch::ThreadSignal, void *data)
 //
 
 EventQueue::EventQueue()
-    : m_readyMutex(std::make_unique<Mutex>()),
-      m_readyCondVar(std::make_unique<CondVar<bool>>(m_readyMutex.get(), false))
 {
   ARCH->setSignalHandler(Arch::ThreadSignal::Interrupt, &interrupt, this);
   ARCH->setSignalHandler(Arch::ThreadSignal::Terminate, &interrupt, this);
@@ -54,15 +51,15 @@ int EventQueue::loop()
   {
     // drain and flip the flag under one lock so addEvent() on another
     // thread can't push to m_pending after the drain
-    Lock lock(m_readyMutex.get());
+    std::scoped_lock lock{m_readyMutex};
     while (!m_pending.empty()) {
       LOG_DEBUG("add pending events to buffer");
       addEventToBuffer(std::move(m_pending.front()));
       m_pending.pop();
     }
-    *m_readyCondVar = true;
-    m_readyCondVar->broadcast();
+    m_ready = true;
   }
+  m_readyCondVar.notify_all();
   LOG_DEBUG("event queue is ready");
 
   Event event;
@@ -88,7 +85,7 @@ void EventQueue::adoptBuffer(IEventQueueBuffer *buffer)
   if (!m_events.empty()) {
     // this can come as a nasty surprise to programmers expecting
     // their events to be raised, only to have them deleted.
-    LOG_DEBUG("discarding %d event(s)", m_events.size());
+    LOG_DEBUG("discarding %zu event(s)", m_events.size());
   }
 
   // discard old buffer and old events
@@ -208,8 +205,8 @@ void EventQueue::addEvent(Event &&event)
     return;
   }
 
-  Lock lock(m_readyMutex.get());
-  if (!(*m_readyCondVar)) {
+  std::scoped_lock lock{m_readyMutex};
+  if (!m_ready) {
     m_pending.push(std::move(event));
   } else {
     addEventToBuffer(std::move(event));
@@ -364,6 +361,8 @@ bool EventQueue::hasTimerExpired(Event &event)
   // return true if there's a timer in the timer priority queue that
   // has expired.  if returning true then fill in event appropriately
   // and reset and reinsert the timer.
+  // timers may be created and deleted on any thread
+  std::scoped_lock lock{m_mutex};
   if (m_timerQueue.empty()) {
     return false;
   }
@@ -404,6 +403,7 @@ double EventQueue::getNextTimerTimeout() const
   // return -1 if no timers, 0 if the top timer has expired, otherwise
   // the time until the top timer in the timer priority queue will
   // expire.
+  std::scoped_lock lock{m_mutex};
   if (m_timerQueue.empty()) {
     return -1.0;
   }
@@ -421,15 +421,9 @@ void *EventQueue::getSystemTarget()
 
 void EventQueue::waitForReady() const
 {
-  const double timeout = Arch::time() + 10;
-  Lock lock(m_readyMutex.get());
-
-  while (!(*m_readyCondVar)) {
-    const double remaining = timeout - Arch::time();
-    if (remaining <= 0.0) {
-      throw std::runtime_error("event queue is not ready within 10 sec");
-    }
-    m_readyCondVar->wait(remaining);
+  std::unique_lock lock{m_readyMutex};
+  if (!m_readyCondVar.wait_for(lock, std::chrono::seconds(10), [this] { return m_ready; })) {
+    throw std::runtime_error("event queue is not ready within 10 sec");
   }
 }
 

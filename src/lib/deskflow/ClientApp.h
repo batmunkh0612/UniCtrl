@@ -44,7 +44,7 @@ public:
     return false;
   }
   int start() override;
-  int runInner(StartupFunc startup) override;
+  int runInner(const StartupFunc &startup) override;
   deskflow::Screen *createScreen() override;
   int mainLoop() override;
   void startNode() override;

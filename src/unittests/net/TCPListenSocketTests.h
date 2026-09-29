@@ -20,6 +20,7 @@ private Q_SLOTS:
   void accept_nothingPending_returnsNullAndKeepsListening();
   void accept_acceptFails_keepsListening();
   void accept_peerAlreadyReset_leaksNoDescriptor();
+  void serviceListening_error_reportsWithoutDeadlock();
 
 private:
   Arch m_arch;

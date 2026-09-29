@@ -125,17 +125,6 @@ public:
     return m_exitCode;
   }
 
-protected:
-  void runEventsLoop(const void *);
-
-  struct LoopErrorCode
-  {
-    int m_errorCode;
-    explicit LoopErrorCode(int errorCode) : m_errorCode(errorCode)
-    {
-    }
-  };
-
 private:
   void (*m_bye)(int);
   IEventQueue *m_events = nullptr;

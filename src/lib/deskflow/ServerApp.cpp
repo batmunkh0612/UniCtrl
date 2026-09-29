@@ -51,6 +51,64 @@
 
 using namespace deskflow::server;
 
+namespace {
+
+// after a wake the network may take a moment to come back, so give the server a few chances to listen again
+constexpr double kResumeRetryDelay = 2.0;
+constexpr int kResumeRetries = 5;
+
+ServerOptions serverOptionsFromSettings()
+{
+  const auto value = [](const QString &key) { return Settings::value(key); };
+  ServerOptions options;
+  for (const auto &name : Settings::knownScreens()) {
+    ServerOptions::Screen screen;
+    screen.name = name.toStdString();
+    for (const auto &alias : value(Settings::Screen::Aliases.arg(name)).toStringList()) {
+      screen.aliases.push_back(alias.toStdString());
+    }
+    screen.halfDuplexCapsLock = value(Settings::Screen::HalfDuplexCapsLock.arg(name)).toBool();
+    screen.halfDuplexNumLock = value(Settings::Screen::HalfDuplexNumLock.arg(name)).toBool();
+    screen.halfDuplexScrollLock = value(Settings::Screen::HalfDuplexScrollLock.arg(name)).toBool();
+    screen.xtestXineramaUnaware = value(Settings::Screen::XtestIsXineramaUnaware.arg(name)).toBool();
+    screen.weakX11Focus = value(Settings::Screen::WeakX11Focus.arg(name)).toBool();
+    screen.switchCornerSize = value(Settings::Screen::SwitchCornerSize.arg(name)).toInt();
+    screen.switchCornerTopLeft = value(Settings::Screen::SwitchCornerTopLeft.arg(name)).toBool();
+    screen.switchCornerTopRight = value(Settings::Screen::SwitchCornerTopRight.arg(name)).toBool();
+    screen.switchCornerBottomLeft = value(Settings::Screen::SwitchCornerBottomLeft.arg(name)).toBool();
+    screen.switchCornerBottomRight = value(Settings::Screen::SwitchCornerBottomRight.arg(name)).toBool();
+    screen.modifierAlt = value(Settings::Screen::ModifierAlt.arg(name)).toString().toStdString();
+    screen.modifierAltGr = value(Settings::Screen::ModifierAltGr.arg(name)).toString().toStdString();
+    screen.modifierCtrl = value(Settings::Screen::ModifierCtrl.arg(name)).toString().toStdString();
+    screen.modifierMeta = value(Settings::Screen::ModifierMeta.arg(name)).toString().toStdString();
+    screen.modifierShift = value(Settings::Screen::ModifierShift.arg(name)).toString().toStdString();
+    screen.modifierSuper = value(Settings::Screen::ModifierSuper.arg(name)).toString().toStdString();
+    options.screens.push_back(std::move(screen));
+  }
+
+  if (value(Settings::Server::EnableHeartbeat).toBool()) {
+    options.heartbeatMs = value(Settings::Server::Heartbeat).toInt();
+  }
+  if (value(Settings::Server::EnableSwitchDelay).toBool()) {
+    options.switchDelayMs = value(Settings::Server::SwitchDelay).toInt();
+  }
+  if (value(Settings::Server::EnableSwitchDoubleTap).toBool()) {
+    options.switchDoubleTapMs = value(Settings::Server::SwitchDoubleTap).toInt();
+  }
+  options.defaultLockToScreenState = value(Settings::Server::DefaultLockToComputerState).toBool();
+  options.disableLockToScreen = value(Settings::Server::DisableLockToComputer).toBool();
+  options.relativeMouseMoves = value(Settings::Server::RelativeMouseMoves).toBool();
+  options.win32KeepForeground = value(Settings::Server::Win32KeepForeground).toBool();
+  options.clipboardSharing = value(Settings::Server::EnableClipboard).toBool();
+  options.clipboardSizeMiB = value(Settings::Server::ClipboardSize).toUInt();
+  options.listenInterface = value(Settings::Core::Interface).toString().toStdString();
+  options.port = value(Settings::Core::Port).toInt();
+  options.protocol = Settings::networkProtocol();
+  return options;
+}
+
+} // namespace
+
 //
 // ServerApp
 //
@@ -60,6 +118,8 @@ ServerApp::ServerApp(IEventQueue *events, const QString &processName) : App(even
   m_name = Settings::value(Settings::Core::ComputerName).toString().toStdString();
   // do nothing
 }
+
+ServerApp::~ServerApp() = default;
 
 void ServerApp::parseArgs()
 {
@@ -123,7 +183,10 @@ bool ServerApp::loadConfig(const QString &filename)
       LOG_ERR("cannot open configuration \"%s\"", path.c_str());
       return false;
     }
-    configStream >> *m_config;
+    // read into a fresh config, so a failed read keeps the old one and a good one picks up changed settings
+    Config config(getEvents(), serverOptionsFromSettings());
+    configStream >> config;
+    *m_config = config;
     LOG_DEBUG("configuration read successfully");
     return true;
   } catch (ServerConfigReadException &e) {
@@ -142,20 +205,19 @@ void ServerApp::forceReconnect()
 
 void ServerApp::handleClientConnected(const Event &, ClientListener *listener)
 {
-  ClientProxy *client = listener->getNextClient();
-  if (client != nullptr) {
+  if (ClientProxy *client = listener->getNextClient(); client != nullptr) {
     m_server->adoptClient(client);
   }
 }
 
-void ServerApp::closeServer(Server *server)
+void ServerApp::closeServer()
 {
-  if (server == nullptr) {
+  if (m_server == nullptr) {
     return;
   }
 
   // tell all clients to disconnect
-  server->disconnect();
+  m_server->disconnect();
 
   // wait for clients to disconnect for up to timeout seconds
   double timeout = 3.0;
@@ -163,7 +225,7 @@ void ServerApp::closeServer(Server *server)
   getEvents()->addHandler(EventTypes::Timer, timer, [this](const auto &) {
     getEvents()->addEvent(Event(EventTypes::Quit));
   });
-  getEvents()->addHandler(EventTypes::ServerDisconnected, server, [this](const auto &) {
+  getEvents()->addHandler(EventTypes::ServerDisconnected, m_server.get(), [this](const auto &) {
     getEvents()->addEvent(Event(EventTypes::Quit));
   });
 
@@ -171,59 +233,48 @@ void ServerApp::closeServer(Server *server)
 
   getEvents()->removeHandler(EventTypes::Timer, timer);
   getEvents()->deleteTimer(timer);
-  getEvents()->removeHandler(EventTypes::ServerDisconnected, server);
+  getEvents()->removeHandler(EventTypes::ServerDisconnected, m_server.get());
 
   // done with server
-  delete server;
+  m_server.reset();
 }
 
-void ServerApp::closeClientListener(ClientListener *listen)
+void ServerApp::closeClientListener(std::unique_ptr<ClientListener> listener)
 {
-  if (listen != nullptr) {
-    getEvents()->removeHandler(EventTypes::ClientListenerAccepted, listen);
-    delete listen;
+  if (listener != nullptr) {
+    getEvents()->removeHandler(EventTypes::ClientListenerAccepted, listener.get());
   }
 }
 
 void ServerApp::stopServer()
 {
-  using enum ServerState;
-  if (m_serverState == Started) {
-    closeServer(m_server);
-    closeClientListener(m_listener);
-    m_server = nullptr;
-    m_listener = nullptr;
-    m_serverState = Initialized;
+  if (m_serverState == ServerState::Started) {
+    closeServer();
+    closeClientListener(std::move(m_listener));
+    m_serverState = ServerState::Initialized;
   }
   assert(m_server == nullptr);
   assert(m_listener == nullptr);
 }
 
-void ServerApp::closePrimaryClient(PrimaryClient *primaryClient)
-{
-  delete primaryClient;
-}
-
-void ServerApp::closeServerScreen(deskflow::Screen *screen)
+void ServerApp::closeServerScreen(std::unique_ptr<deskflow::Screen> screen)
 {
   if (screen != nullptr) {
     using enum EventTypes;
     getEvents()->removeHandler(ScreenError, screen->getEventTarget());
     getEvents()->removeHandler(ScreenSuspend, screen->getEventTarget());
     getEvents()->removeHandler(ScreenResume, screen->getEventTarget());
-    delete screen;
   }
 }
 
 void ServerApp::cleanupServer()
 {
   using enum ServerState;
+  stopResumeRetry();
   stopServer();
   if (m_serverState == Initialized) {
-    closePrimaryClient(m_primaryClient);
-    closeServerScreen(m_serverScreen);
-    m_primaryClient = nullptr;
-    m_serverScreen = nullptr;
+    m_primaryClient.reset();
+    closeServerScreen(std::move(m_serverScreen));
     m_serverState = Uninitialized;
   }
   assert(m_primaryClient == nullptr);
@@ -239,38 +290,30 @@ bool ServerApp::initServer()
     return true;
   }
 
-  deskflow::Screen *serverScreen = nullptr;
-  PrimaryClient *primaryClient = nullptr;
+  std::unique_ptr<deskflow::Screen> serverScreen;
   try {
     std::string name = m_config->getCanonicalName(m_name);
     serverScreen = openServerScreen();
-    primaryClient = openPrimaryClient(name, serverScreen);
-    m_serverScreen = serverScreen;
-    m_primaryClient = primaryClient;
+    LOG_VERBOSE("creating primary screen");
+    m_primaryClient = std::make_unique<PrimaryClient>(name, serverScreen.get());
+    m_serverScreen = std::move(serverScreen);
     m_serverState = Initialized;
     return true;
   } catch (ScreenUnavailableException &e) {
     LOG_WARN("primary screen unavailable: %s", e.what());
-    closePrimaryClient(primaryClient);
-    closeServerScreen(serverScreen);
   } catch (ScreenOpenFailureException &e) {
     LOG_CRIT("failed to start server: %s", e.what());
-    closePrimaryClient(primaryClient);
-    closeServerScreen(serverScreen);
-    return false;
   } catch (BaseException &e) {
     LOG_CRIT("failed to start server: %s", e.what());
-    closePrimaryClient(primaryClient);
-    closeServerScreen(serverScreen);
-    return false;
   }
 
+  closeServerScreen(std::move(serverScreen));
   return false;
 }
 
-deskflow::Screen *ServerApp::openServerScreen()
+std::unique_ptr<deskflow::Screen> ServerApp::openServerScreen()
 {
-  deskflow::Screen *screen = createScreen();
+  std::unique_ptr<deskflow::Screen> screen(createScreen());
   screen->setEnterLeaveHandler(&App::runScreenCommand);
   getEvents()->addHandler(EventTypes::ScreenError, screen->getEventTarget(), [this](const auto &) {
     handleScreenError();
@@ -295,26 +338,24 @@ bool ServerApp::startServer()
     return false;
   }
 
-  ClientListener *listener = nullptr;
+  std::unique_ptr<ClientListener> listener;
   try {
     listener = openClientListener(m_config->getDeskflowAddress());
-    m_server = openServer(*m_config, m_primaryClient);
-    listener->setServer(m_server);
-    m_server->setListener(listener);
-    m_listener = listener;
+    m_server = openServer(*m_config, m_primaryClient.get());
+    listener->setServer(m_server.get());
+    m_server->setListener(listener.get());
+    m_listener = std::move(listener);
     LOG_DEBUG("started server, waiting for clients");
     deskflow::reportConnectionState(deskflow::core::ConnectionState::Listening);
     m_serverState = Started;
     return true;
   } catch (SocketAddressInUseException &e) {
     LOG_CRIT("cannot listen for clients: %s", e.what());
-    closeClientListener(listener);
   } catch (BaseException &e) {
     LOG_CRIT("failed to start server: %s", e.what());
-    closeClientListener(listener);
-    return false;
   }
 
+  closeClientListener(std::move(listener));
   return false;
 }
 
@@ -345,16 +386,11 @@ deskflow::Screen *ServerApp::createScreen()
 #endif // end os check
 }
 
-PrimaryClient *ServerApp::openPrimaryClient(const std::string &name, deskflow::Screen *screen)
-{
-  LOG_VERBOSE("creating primary screen");
-  return new PrimaryClient(name, screen);
-}
-
 void ServerApp::handleSuspend()
 {
   if (!m_suspended) {
     LOG_INFO("suspend");
+    stopResumeRetry();
     stopServer();
     m_suspended = true;
   }
@@ -364,12 +400,40 @@ void ServerApp::handleResume()
 {
   if (m_suspended) {
     LOG_INFO("resume");
-    startServer();
     m_suspended = false;
+    m_resumeRetries = 0;
+    restartAfterResume();
   }
 }
 
-ClientListener *ServerApp::openClientListener(const NetworkAddress &address)
+void ServerApp::restartAfterResume()
+{
+  if (startServer()) {
+    return;
+  }
+  if (m_resumeRetries++ == kResumeRetries) {
+    LOG_CRIT("failed to restart the server after resume");
+    getEvents()->addEvent(Event(EventTypes::Quit, nullptr, new ExitEventData(s_exitFailed)));
+    return;
+  }
+  LOG_WARN("failed to restart the server after resume, retrying in %.0f seconds", kResumeRetryDelay);
+  m_resumeRetryTimer = getEvents()->newOneShotTimer(kResumeRetryDelay, nullptr);
+  getEvents()->addHandler(EventTypes::Timer, m_resumeRetryTimer, [this](const auto &) {
+    stopResumeRetry();
+    restartAfterResume();
+  });
+}
+
+void ServerApp::stopResumeRetry()
+{
+  if (m_resumeRetryTimer != nullptr) {
+    getEvents()->removeHandler(EventTypes::Timer, m_resumeRetryTimer);
+    getEvents()->deleteTimer(m_resumeRetryTimer);
+    m_resumeRetryTimer = nullptr;
+  }
+}
+
+std::unique_ptr<ClientListener> ServerApp::openClientListener(const NetworkAddress &address)
 {
   using enum SecurityLevel;
   auto securityLevel = PlainText;
@@ -381,32 +445,19 @@ ClientListener *ServerApp::openClientListener(const NetworkAddress &address)
     }
   }
 
-  auto *listen = new ClientListener(getAddress(address), getSocketFactory(), getEvents(), securityLevel);
+  auto listener = std::make_unique<ClientListener>(getAddress(address), getSocketFactory(), getEvents(), securityLevel);
 
-  getEvents()->addHandler(EventTypes::ClientListenerAccepted, listen, [this, listen](const auto &e) {
-    handleClientConnected(e, listen);
-  });
+  getEvents()->addHandler(
+      EventTypes::ClientListenerAccepted, listener.get(),
+      [this, l = listener.get()](const auto &e) { handleClientConnected(e, l); }
+  );
 
-  return listen;
+  return listener;
 }
 
-Server *ServerApp::openServer(ServerConfig &config, PrimaryClient *primaryClient)
+std::unique_ptr<Server> ServerApp::openServer(ServerConfig &config, PrimaryClient *primaryClient)
 {
-  auto *server = new Server(config, primaryClient, m_serverScreen, getEvents());
-  try {
-    getEvents()->addHandler(EventTypes::ServerScreenSwitched, server, [this](const auto &) { handleScreenSwitched(); });
-
-  } catch (std::bad_alloc &ba) {
-    delete server;
-    throw ba;
-  }
-
-  return server;
-}
-
-void ServerApp::handleScreenSwitched() const
-{
-  // do nothing
+  return std::make_unique<Server>(config, primaryClient, m_serverScreen.get(), getEvents());
 }
 
 std::unique_ptr<ISocketFactory> ServerApp::getSocketFactory() const
@@ -495,11 +546,11 @@ void ServerApp::resetServer()
   startServer();
 }
 
-int ServerApp::runInner(StartupFunc startup)
+int ServerApp::runInner(const StartupFunc &startup)
 {
   // general initialization
   m_deskflowAddress = std::make_unique<NetworkAddress>();
-  m_config = std::make_shared<Config>(getEvents());
+  m_config = std::make_shared<Config>(getEvents(), serverOptionsFromSettings());
 
   // run
   int result = startup();

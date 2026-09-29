@@ -53,7 +53,7 @@ TCPSocket::TCPSocket(IEventQueue *events, SocketMultiplexer *socketMultiplexer, 
     throw SocketCreateException(e.what());
   }
 
-  LOG_DEBUG("opening new socket: %08X", m_socket);
+  LOG_DEBUG("opening new socket: %p", static_cast<void *>(m_socket));
 
   try {
     init();
@@ -72,7 +72,7 @@ TCPSocket::TCPSocket(IEventQueue *events, SocketMultiplexer *socketMultiplexer, 
 {
   assert(m_socket != nullptr);
 
-  LOG_DEBUG("opening new socket: %08X", m_socket);
+  LOG_DEBUG("opening new socket: %p", static_cast<void *>(m_socket));
 
   // socket starts in connected state
   init();
@@ -102,7 +102,7 @@ void TCPSocket::bind(const NetworkAddress &addr)
 
 void TCPSocket::close()
 {
-  LOG_DEBUG("closing socket: %08X", m_socket);
+  LOG_DEBUG("closing socket: %p", static_cast<void *>(m_socket));
 
   // remove ourself from the multiplexer
   setJob(nullptr);
@@ -149,7 +149,7 @@ uint32_t TCPSocket::read(void *buffer, uint32_t n)
 
 void TCPSocket::write(const void *buffer, uint32_t n)
 {
-  bool wasEmpty;
+  bool refresh;
   {
     Lock lock(&m_mutex);
 
@@ -164,16 +164,32 @@ void TCPSocket::write(const void *buffer, uint32_t n)
       return;
     }
 
-    // copy data to the output buffer
-    wasEmpty = (m_outputBuffer.getSize() == 0);
-    m_outputBuffer.write(buffer, n);
+    // a large clipboard is queued whole and may exceed the cap, so only a peer
+    // that has also stopped reading is dropped
+    // ponytail: a peer trickling a byte at a time stays connected, bounded by what we send it
+    const auto now = std::chrono::steady_clock::now();
+    if (m_outputBuffer.getSize() + std::size_t{n} > s_maxOutputBufferSize &&
+        now - m_lastOutputProgress >= m_outputStallTimeout) {
+      LOG_ERR("peer is not reading, dropping connection with %u bytes unsent", m_outputBuffer.getSize());
+      onDisconnected();
+      sendEvent(EventTypes::StreamOutputError);
+      sendEvent(EventTypes::SocketDisconnected);
+      refresh = true;
+    } else {
+      // copy data to the output buffer
+      refresh = (m_outputBuffer.getSize() == 0);
+      if (refresh) {
+        m_lastOutputProgress = now;
+      }
+      m_outputBuffer.write(buffer, n);
 
-    // there's data to write
-    m_flushed = false;
+      // there's data to write
+      m_flushed = false;
+    }
   }
 
-  // make sure we're waiting to write
-  if (wasEmpty) {
+  // make sure we're waiting to write, or stop polling a dropped connection
+  if (refresh) {
     refreshJob();
   }
 }
@@ -185,7 +201,7 @@ void TCPSocket::flush()
   Stopwatch timer;
   while (m_flushed == false) {
     if (!m_flushed.wait(timer, s_flushTimeout)) {
-      LOG_WARN("timed out flushing socket: %08X", m_socket);
+      LOG_WARN("timed out flushing socket: %p", static_cast<void *>(m_socket));
       return;
     }
   }
@@ -431,6 +447,7 @@ void TCPSocket::sendEvent(EventTypes type)
 void TCPSocket::discardWrittenData(int bytesWrote)
 {
   m_outputBuffer.pop(bytesWrote);
+  m_lastOutputProgress = std::chrono::steady_clock::now();
   if (m_outputBuffer.getSize() == 0) {
     sendEvent(EventTypes::StreamOutputFlushed);
     m_flushed = true;
@@ -562,8 +579,11 @@ ISocketMultiplexerJob *TCPSocket::serviceConnected(ISocketMultiplexerJob *job, b
       onDisconnected();
       readResult = New;
     } catch (ArchNetworkException &e) {
-      // ignore other read error
+      // the socket stays readable, so carrying on would spin on the same error
       LOG_WARN("error reading socket: %s", e.what());
+      sendEvent(SocketDisconnected);
+      onDisconnected();
+      readResult = New;
     }
   }
 

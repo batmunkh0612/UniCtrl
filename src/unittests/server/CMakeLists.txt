@@ -36,3 +36,19 @@ create_test(
   SOURCE ClientListenerTests.cpp
   WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/server"
 )
+
+create_test(
+  NAME ServerAppTests
+  DEPENDS app
+  LIBS ${extra_libs}
+  SOURCE ServerAppTests.cpp
+  WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/server"
+)
+
+create_test(
+  NAME SwitchTwoTapTests
+  DEPENDS server
+  LIBS ${extra_libs}
+  SOURCE SwitchTwoTapTests.cpp
+  WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/server"
+)

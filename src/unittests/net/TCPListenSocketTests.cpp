@@ -7,7 +7,10 @@
 #include "TCPListenSocketTests.h"
 
 #include "base/EventQueue.h"
+#include "base/FunctionJob.h"
+#include "mt/Thread.h"
 #include "net/IDataSocket.h"
+#include "net/ISocketMultiplexerJob.h"
 #include "net/NetworkAddress.h"
 #include "net/SocketException.h"
 #include "net/SocketMultiplexer.h"
@@ -50,11 +53,11 @@ ArchSocket connectTo(const NetworkAddress &address)
   return socket;
 }
 
-bool waitForConnecting(EventQueue &events, TCPListenSocket &listen)
+bool waitForEvent(EventQueue &events, TCPListenSocket &listen, EventTypes type)
 {
-  bool connecting = false;
-  events.addHandler(EventTypes::ListenSocketConnecting, listen.getEventTarget(), [&](const Event &) {
-    connecting = true;
+  bool received = false;
+  events.addHandler(type, listen.getEventTarget(), [&](const Event &) {
+    received = true;
     events.addEvent(Event(EventTypes::Quit));
   });
   auto *timer = events.newOneShotTimer(5.0, nullptr);
@@ -64,9 +67,50 @@ bool waitForConnecting(EventQueue &events, TCPListenSocket &listen)
 
   events.removeHandler(EventTypes::Timer, timer);
   events.deleteTimer(timer);
-  events.removeHandler(EventTypes::ListenSocketConnecting, listen.getEventTarget());
-  return connecting;
+  events.removeHandler(type, listen.getEventTarget());
+  return received;
 }
+
+bool waitForConnecting(EventQueue &events, TCPListenSocket &listen)
+{
+  return waitForEvent(events, listen, EventTypes::ListenSocketConnecting);
+}
+
+// hands the listen socket an error revent from the multiplexer thread, as poll() does on POLLERR
+class ErrorJob : public ISocketMultiplexerJob
+{
+public:
+  ErrorJob(TCPListenSocket &listen, ArchSocket ready) : m_listen(listen), m_socket(ARCH->copySocket(ready))
+  {
+  }
+  ErrorJob(const ErrorJob &) = delete;
+  ErrorJob &operator=(const ErrorJob &) = delete;
+  ~ErrorJob() override
+  {
+    ARCH->closeSocket(m_socket);
+  }
+
+  ISocketMultiplexerJob *run(bool, bool, bool) override
+  {
+    return m_listen.serviceListening(this, false, false, true);
+  }
+  ArchSocket getSocket() const override
+  {
+    return m_socket;
+  }
+  bool isReadable() const override
+  {
+    return false;
+  }
+  bool isWritable() const override
+  {
+    return true;
+  }
+
+private:
+  TCPListenSocket &m_listen;
+  ArchSocket m_socket;
+};
 
 #if defined(Q_OS_UNIX)
 qsizetype openDescriptors()
@@ -95,6 +139,7 @@ void TCPListenSocketTests::accept_nothingPending_returnsNullAndKeepsListening()
   QVERIFY(waitForConnecting(events, listen));
   auto accepted = listen.accept();
   QVERIFY(accepted != nullptr);
+  QCOMPARE(accepted->getPeerAddress(), std::string("127.0.0.1"));
 
   // the accepted socket must be polled, or nothing the client sends is ever read
   ARCH->writeSocket(client, "hi", 2);
@@ -188,6 +233,33 @@ void TCPListenSocketTests::accept_acceptFails_keepsListening()
 #else
   QSKIP("descriptor limits are only adjustable on Unix");
 #endif
+}
+
+void TCPListenSocketTests::serviceListening_error_reportsWithoutDeadlock()
+{
+  EventQueue events;
+  SocketMultiplexer multiplexer;
+  TCPListenSocket listen(&events, &multiplexer, IArchNetwork::AddressFamily::INet);
+  const auto address = bindToFreePort(listen);
+
+  // a connected socket is writable at once, so the multiplexer runs the job straight away
+  auto client = connectTo(address);
+  // added once the loop runs, so the job's log line follows the loop's own; TSan cannot see the
+  // time zone lock the logger takes inside Qt
+  auto *start = events.newOneShotTimer(0.01, nullptr);
+  events.addHandler(EventTypes::Timer, start, [&](const Event &) {
+    multiplexer.addSocket(&listen, new ErrorJob(listen, client));
+  });
+  QVERIFY(waitForEvent(events, listen, EventTypes::ListenSocketError));
+  events.removeHandler(EventTypes::Timer, start);
+  events.deleteTimer(start);
+
+  // closing from the service thread used to relock the job list it was holding
+  Thread closer(new FunctionJob([](void *l) { static_cast<TCPListenSocket *>(l)->close(); }, &listen));
+  if (!closer.wait(5.0)) {
+    qFatal("the socket multiplexer deadlocked servicing a listen socket error");
+  }
+  ARCH->closeSocket(client);
 }
 
 QTEST_MAIN(TCPListenSocketTests)

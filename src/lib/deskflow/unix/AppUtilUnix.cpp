@@ -12,8 +12,8 @@
 #include "common/PlatformInfo.h"
 
 #if WINAPI_XWINDOWS
+#include "platform/XkbLayoutsParser.h"
 #include <X11/XKBlib.h>
-#include <deskflow/unix/XkbLayoutsParser.h>
 #elif defined(Q_OS_MACOS)
 #include <Carbon/Carbon.h>
 #include <platform/OSXAutoTypes.h>
@@ -22,16 +22,6 @@
 AppUtilUnix::AppUtilUnix(const IEventQueue *)
 {
   // do nothing
-}
-
-int startStatic()
-{
-  return AppUtil::instance().app().start();
-}
-
-int AppUtilUnix::run()
-{
-  return app().runInner(&startStatic);
 }
 
 std::vector<std::string> AppUtilUnix::getKeyboardLayoutList()

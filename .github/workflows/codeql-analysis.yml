@@ -30,9 +30,13 @@ permissions:
   contents: read
 
 jobs:
+  images:
+    uses: ./.github/workflows/ci-images.yml
+
   codeql:
+    needs: images
     runs-on: ubuntu-latest
-    container: debian:trixie-slim
+    container: ${{ fromJSON(needs.images.outputs.refs)['debian:trixie-slim'] }}
     timeout-minutes: 20
     permissions:
       actions: read

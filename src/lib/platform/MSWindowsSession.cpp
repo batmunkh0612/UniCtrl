@@ -10,6 +10,8 @@
 #include "base/Log.h"
 #include "platform/MSWindowsHandle.h"
 
+#include <QString>
+
 #include <Wtsapi32.h>
 #include <stdexcept>
 
@@ -54,7 +56,8 @@ bool MSWindowsSession::isProcessInSession(const wchar_t *name, PHANDLE process =
         // if we can not acquire session associated with a specified process,
         // simply ignore it
         LOG_VERBOSE(
-            "could not get session id for process: %i %s, code=%i", entry.th32ProcessID, entry.szExeFile, GetLastError()
+            "could not get session id for process: %lu %s, code=%lu", entry.th32ProcessID,
+            qUtf8Printable(QString::fromWCharArray(entry.szExeFile)), GetLastError()
         );
         gotEntry = nextProcessEntry(snapshot.get(), &entry);
         continue;
@@ -82,21 +85,24 @@ bool MSWindowsSession::isProcessInSession(const wchar_t *name, PHANDLE process =
     nameListJoin.append(L", ");
   }
 
-  LOG_VERBOSE("processes in session %d: %s", m_activeSessionId, nameListJoin.c_str());
+  LOG_VERBOSE("processes in session %lu: %s", m_activeSessionId, qUtf8Printable(QString::fromStdWString(nameListJoin)));
 
+  const auto nameText = QString::fromWCharArray(name);
   if (pid) {
     if (process != nullptr) {
       // now get the process, which we'll use to get the process token.
-      LOG_DEBUG("found %s in session %i", name, m_activeSessionId);
+      LOG_DEBUG("found %s in session %lu", qUtf8Printable(nameText), m_activeSessionId);
       *process = OpenProcess(MAXIMUM_ALLOWED, FALSE, pid);
       if (*process == nullptr) {
-        LOG_WARN("found %s in session %i but could not open process handle", name, m_activeSessionId);
+        LOG_WARN(
+            "found %s in session %lu but could not open process handle", qUtf8Printable(nameText), m_activeSessionId
+        );
         return false;
       }
     }
     return true;
   } else {
-    LOG_DEBUG("did not find %s in session %i", name, m_activeSessionId);
+    LOG_DEBUG("did not find %s in session %lu", qUtf8Printable(nameText), m_activeSessionId);
     return false;
   }
 }
@@ -106,7 +112,7 @@ MSWindowsSession::getUserToken(LPSECURITY_ATTRIBUTES security)
 {
   HANDLE sourceToken;
   if (!WTSQueryUserToken(m_activeSessionId, &sourceToken)) {
-    LOG_ERR("could not get token from session %d", m_activeSessionId);
+    LOG_ERR("could not get token from session %lu", m_activeSessionId);
     throw std::runtime_error(windowsErrorToString(GetLastError()));
   }
 
@@ -120,7 +126,7 @@ MSWindowsSession::getUserToken(LPSECURITY_ATTRIBUTES security)
   }
 
   CloseHandle(sourceToken);
-  LOG_DEBUG("duplicated, new token: %i", newToken);
+  LOG_DEBUG("duplicated, new token: %p", newToken);
   return newToken;
 }
 

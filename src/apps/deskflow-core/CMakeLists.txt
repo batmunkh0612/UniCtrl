@@ -31,6 +31,17 @@ if(APPLE)
   target_link_libraries(${target} Qt6::Gui)
 endif()
 
+if(BUILD_TESTS)
+  add_test(
+    NAME CoreArgParserExitCode
+    COMMAND ${CMAKE_COMMAND} -DCORE=$<TARGET_FILE:${target}> -P ${CMAKE_CURRENT_SOURCE_DIR}/ExpectArgsError.cmake
+  )
+  # exit() skips destructors, which LeakSanitizer would report as leaks
+  set_tests_properties(
+    CoreArgParserExitCode PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ASAN_OPTIONS=detect_leaks=0"
+  )
+endif()
+
 install(
   TARGETS ${target}
   RUNTIME_DEPENDENCY_SET coreDeps

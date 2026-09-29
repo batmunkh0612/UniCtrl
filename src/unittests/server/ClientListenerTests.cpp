@@ -6,11 +6,10 @@
 
 #include "ClientListenerTests.h"
 
+#include "../StubScreen.h"
 #include "../TestSettings.h"
-#include "../deskflow/MockKeyState.h"
 #include "base/EventQueue.h"
 #include "common/Settings.h"
-#include "deskflow/PlatformScreen.h"
 #include "deskflow/Screen.h"
 #include "net/IDataSocket.h"
 #include "net/IListenSocket.h"
@@ -43,8 +42,14 @@ namespace {
 struct Sockets
 {
   int live = 0;
+  int listens = 0;
+  int accepted = 0;
+  // binds that throw before the next one succeeds
+  int failBinds = 0;
   void *listenTarget = nullptr;
   void *lastAccepted = nullptr;
+  // peer address of the next accepted socket; each gets its own when empty
+  std::string peer;
 };
 
 class FakeDataSocket : public IDataSocket
@@ -62,6 +67,10 @@ public:
 
   void bind(const NetworkAddress &) override
   {
+    if (m_sockets.failBinds > 0) {
+      --m_sockets.failBinds;
+      throw SocketBindException("injected bind failure");
+    }
   }
 
   void close() override
@@ -123,10 +132,15 @@ public:
   explicit FakeListenSocket(Sockets &sockets) : m_sockets(sockets)
   {
     m_sockets.listenTarget = this;
+    ++m_sockets.listens;
   }
 
   void bind(const NetworkAddress &) override
   {
+    if (m_sockets.failBinds > 0) {
+      --m_sockets.failBinds;
+      throw SocketBindException("injected bind failure");
+    }
   }
 
   void close() override
@@ -141,6 +155,8 @@ public:
   std::unique_ptr<IDataSocket> accept() override
   {
     auto socket = std::make_unique<FakeDataSocket>(m_sockets);
+    ++m_sockets.accepted;
+    socket->setPeerAddress(m_sockets.peer.empty() ? "10.0.0." + std::to_string(m_sockets.accepted) : m_sockets.peer);
     m_sockets.lastAccepted = socket->getEventTarget();
     return socket;
   }
@@ -179,149 +195,6 @@ std::unique_ptr<ClientListener> makeListener(Sockets &sockets, EventQueue &event
       address, std::make_unique<FakeSocketFactory>(sockets), &events, SecurityLevel::Encrypted
   );
 }
-
-// a primary screen that does nothing, so a real Server can run headless
-class StubScreen : public PlatformScreen
-{
-public:
-  explicit StubScreen(IEventQueue *events) : PlatformScreen(events), m_keyState(*events)
-  {
-  }
-
-  void *getEventTarget() const override
-  {
-    return const_cast<StubScreen *>(this);
-  }
-  bool getClipboard(ClipboardID, IClipboard *) const override
-  {
-    return false;
-  }
-  void getShape(int32_t &x, int32_t &y, int32_t &width, int32_t &height) const override
-  {
-    x = y = 0;
-    width = 1920;
-    height = 1080;
-  }
-  void getCursorPos(int32_t &x, int32_t &y) const override
-  {
-    x = y = 0;
-  }
-  void reconfigure(uint32_t) override
-  {
-  }
-  uint32_t activeSides() override
-  {
-    return 0;
-  }
-  void warpCursor(int32_t, int32_t) override
-  {
-  }
-  uint32_t registerHotKey(KeyID, KeyModifierMask) override
-  {
-    return 0;
-  }
-  void unregisterHotKey(uint32_t) override
-  {
-  }
-  void fakeInputBegin() override
-  {
-  }
-  void fakeInputEnd() override
-  {
-  }
-  int32_t getJumpZoneSize() const override
-  {
-    return 0;
-  }
-  bool isAnyMouseButtonDown(uint32_t &) const override
-  {
-    return false;
-  }
-  void getCursorCenter(int32_t &x, int32_t &y) const override
-  {
-    x = y = 0;
-  }
-  void fakeMouseButton(ButtonID, bool) override
-  {
-  }
-  void fakeMouseMove(int32_t, int32_t) override
-  {
-  }
-  void fakeMouseRelativeMove(int32_t, int32_t) const override
-  {
-  }
-  void fakeMouseWheel(ScrollDelta) const override
-  {
-  }
-  bool fakeMediaKey(KeyID) override
-  {
-    return false;
-  }
-  void enable() override
-  {
-  }
-  void disable() override
-  {
-  }
-  void enter() override
-  {
-  }
-  bool canLeave() override
-  {
-    return true;
-  }
-  void leave() override
-  {
-  }
-  bool setClipboard(ClipboardID, const IClipboard *) override
-  {
-    return true;
-  }
-  void checkClipboards() override
-  {
-  }
-  void openScreensaver(bool) override
-  {
-  }
-  void closeScreensaver() override
-  {
-  }
-  void screensaver(bool) override
-  {
-  }
-  void resetOptions() override
-  {
-  }
-  void setOptions(const OptionsList &) override
-  {
-  }
-  void setSequenceNumber(uint32_t) override
-  {
-  }
-  bool isPrimary() const override
-  {
-    return true;
-  }
-  std::string getSecureInputApp() const override
-  {
-    return {};
-  }
-
-protected:
-  void updateButtons() override
-  {
-  }
-  IKeyState *getKeyState() const override
-  {
-    return const_cast<MockKeyState *>(&m_keyState);
-  }
-  void handleSystemEvent(const Event &) override
-  {
-  }
-
-private:
-  MockKeyState m_keyState;
-};
 
 // a real server and client listener on a loopback port
 struct LiveServer
@@ -568,16 +441,67 @@ void ClientListenerTests::hello_invalidName_rejected()
   QVERIFY(!live.accepted);
 }
 
+void ClientListenerTests::pendingLimit_oneAddress_leavesRoomForOthers()
+{
+  EventQueue events;
+  Sockets sockets;
+  auto listener = makeListener(sockets, events);
+
+  constexpr int perAddress = ClientListener::s_maxPendingPerAddress;
+  sockets.peer = "10.0.0.1";
+  void *first = nullptr;
+  for (int i = 0; i < perAddress + 2; ++i) {
+    events.dispatchEvent(Event(EventTypes::ListenSocketConnecting, sockets.listenTarget));
+    first = first ? first : sockets.lastAccepted;
+  }
+  QCOMPARE(sockets.live, perAddress);
+
+  sockets.peer = "10.0.0.2";
+  events.dispatchEvent(Event(EventTypes::ListenSocketConnecting, sockets.listenTarget));
+  QCOMPARE(sockets.live, perAddress + 1);
+
+  // the address gets a slot back once one of its pending sockets goes
+  events.dispatchEvent(Event(EventTypes::Timer, first));
+  QCOMPARE(sockets.live, perAddress);
+  sockets.peer = "10.0.0.1";
+  events.dispatchEvent(Event(EventTypes::ListenSocketConnecting, sockets.listenTarget));
+  QCOMPARE(sockets.live, perAddress + 1);
+}
+
+void ClientListenerTests::listenError_listensAgain()
+{
+  EventQueue events;
+  Sockets sockets;
+  auto listener = makeListener(sockets, events);
+  QCOMPARE(sockets.listens, 1);
+
+  // not at once, a socket that keeps failing would spin through the event queue
+  sockets.failBinds = 1;
+  events.dispatchEvent(Event(EventTypes::ListenSocketError, sockets.listenTarget));
+  QCOMPARE(sockets.listens, 1);
+
+  // a failed rebind is retried too
+  events.dispatchEvent(Event(EventTypes::Timer, listener.get()));
+  QCOMPARE(sockets.listens, 2);
+  events.dispatchEvent(Event(EventTypes::Timer, listener.get()));
+  QCOMPARE(sockets.listens, 3);
+
+  events.dispatchEvent(Event(EventTypes::ListenSocketConnecting, sockets.listenTarget));
+  QCOMPARE(sockets.live, 1);
+}
+
 void ClientListenerTests::pendingLimit_refusesConnectionsBeyondCap()
 {
-  constexpr int cap = ClientListener::s_maxPendingClients;
+  // every loopback peer shares one address, so the per-address cap is the one that binds
+  constexpr int cap = ClientListener::s_maxPendingPerAddress;
+  constexpr int attempts = ClientListener::s_maxPendingClients + 4;
   LiveServer live(SecurityLevel::PlainText);
 
   int greeted = 0;
   int refused = 0;
   live.runPeer([&](QTcpSocket &first) {
     std::vector<std::unique_ptr<QTcpSocket>> others;
-    for (int i = 0; i < cap + 3; ++i) {
+    for (int i = 0; i < attempts - 1; ++i) {
       auto &socket = others.emplace_back(std::make_unique<QTcpSocket>());
       socket->connectToHost(QHostAddress::LocalHost, live.port);
       socket->waitForConnected(5000);
@@ -597,7 +521,7 @@ void ClientListenerTests::pendingLimit_refusesConnectionsBeyondCap()
   });
 
   QCOMPARE(greeted, cap);
-  QCOMPARE(refused, 4);
+  QCOMPARE(refused, attempts - cap);
 }
 
 QTEST_MAIN(ClientListenerTests)

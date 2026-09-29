@@ -8,6 +8,8 @@
 
 #include "common/Constants.h"
 
+#include <QDebug>
+
 #if defined(Q_OS_WIN)
 #include <QLocalSocket>
 
@@ -57,6 +59,8 @@ void DaemonIpcClient::processCommand(const QString &command, const QStringList &
 {
   if (command == QStringLiteral("logPath") && parts.size() == 2) {
     Q_EMIT logPathReceived(parts.at(1));
+  } else if (command == QStringLiteral("elevationRefused") && parts.size() == 2) {
+    qWarning().noquote() << "the daemon started the core without elevation:" << parts.at(1);
   }
 }
 

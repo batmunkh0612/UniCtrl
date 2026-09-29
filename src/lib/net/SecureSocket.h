@@ -11,7 +11,6 @@
 #include "net/TCPSocket.h"
 
 #include <memory>
-#include <mutex>
 #include <vector>
 
 class Event;
@@ -63,8 +62,6 @@ public:
   bool isSecureReady() const;
   void secureConnect();
   void secureAccept();
-  int secureRead(void *buffer, int size, int &read);
-  int secureWrite(const void *buffer, int size, int &wrote);
   JobResult doRead() override;
   JobResult doWrite() override;
   void initSsl(bool server);
@@ -80,6 +77,10 @@ public:
 
 private:
   // SSL
+  // these expect getMutex() held
+  bool loadCertificateLocked(const QString &filename);
+  int secureRead(void *buffer, int size, int &read);
+  int secureWrite(const void *buffer, int size, int &wrote);
   void createSSL();
   void freeSSL();
   int secureAccept(int s);
@@ -96,11 +97,9 @@ private:
   void handleTCPConnected(const Event &event);
 
 private:
-  // all accesses to m_ssl must be protected by this mutex. The only function that is called
-  // from outside SocketMultiplexer thread is close(), so we mostly care about things accessed
-  // by it. Always taken after the multiplexer job list lock and TCPSocket's m_mutex.
-  std::mutex ssl_mutex_;
-
+  // m_ssl and the TLS state below are guarded by TCPSocket's mutex (getMutex()), the one lock
+  // this class uses.  Lock order: multiplexer job list, then getMutex().  The service jobs run
+  // with both held; public entry points take getMutex() only after any job update.
   std::unique_ptr<Ssl> m_ssl;
   bool m_secureReady = false;
   bool m_fatal = false;

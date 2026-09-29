@@ -67,7 +67,7 @@ We support all major operating systems, including Windows, macOS, Linux, and Uni
 
 Windows 10 v1809 or higher is required.
 
-macOS 13 or higher is required to use our CI builds for Apple Silicon machines. macOS 12 or higher is required for Intel macs or local builds.
+Our CI builds require macOS 14 or higher on Apple Silicon and macOS 13 or higher on Intel Macs. Local builds require whatever the Qt version they use supports (macOS 13 or higher for Qt 6.11).
 
 Linux requires libei 1.3+ and libportal 0.8+ for the server/client. Additionally, Qt 6.7+ is required for the GUI.
 Linux users with systems not meeting these requirements should use flatpak in place of a native package.

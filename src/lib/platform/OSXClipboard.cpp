@@ -30,7 +30,7 @@ OSXClipboard::OSXClipboard() : m_time(0), m_pboard(nullptr)
   OSStatus createErr = PasteboardCreate(kPasteboardClipboard, &m_pboard);
   if (createErr != noErr) {
     LOG_WARN("failed to create clipboard reference: error %i", createErr);
-    LOG_ERR("unable to connect to pasteboard, clipboard sharing disabled", createErr);
+    LOG_ERR("unable to connect to pasteboard, clipboard sharing disabled, error: %d", static_cast<int>(createErr));
     m_pboard = nullptr;
     return;
   }
@@ -77,7 +77,7 @@ void OSXClipboard::add(Format format, const std::string &data)
   if (m_pboard == nullptr)
     return;
 
-  LOG_DEBUG("add %d bytes to clipboard format: %d", data.size(), format);
+  LOG_DEBUG("add %zu bytes to clipboard format: %d", data.size(), format);
   if (format == IClipboard::Format::Text) {
     LOG_DEBUG("format of data to be added to clipboard was kText");
   } else if (format == IClipboard::Format::Bitmap) {

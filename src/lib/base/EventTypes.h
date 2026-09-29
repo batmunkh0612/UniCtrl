@@ -84,6 +84,8 @@ enum class EventTypes : uint32_t
 
   /// A socket sends this event when a remote connection is waiting to be accepted.
   ListenSocketConnecting,
+  /// A listen socket sends this event when it has failed and stopped listening.
+  ListenSocketError,
 
   /** A socket sends this event when the remote side of the socket has disconnected or
       shutdown both input and output.

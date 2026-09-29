@@ -11,6 +11,7 @@
 #include "net/IListenSocket.h"
 
 #include <mutex>
+#include <string>
 
 class ISocketMultiplexerJob;
 class IEventQueue;
@@ -43,6 +44,8 @@ public:
 
 protected:
   void setListeningJob();
+  //! Accept a pending connection, or return nullptr if there is none; \p peer receives its address
+  ArchSocket acceptPeer(std::string &peer) const;
 
   ArchSocket socket() const
   {

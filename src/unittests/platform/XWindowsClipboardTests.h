@@ -6,11 +6,10 @@
 
 #include "base/Log.h"
 
-#if !WINAPI_LIBEI && !WINAPI_PORTAL
-#include "platform/XWindowsClipboard.h"
-#endif
-
 #include <QTest>
+
+// after Qt: X11 defines macros such as Status and Bool
+#include "platform/XWindowsClipboard.h"
 
 class XWindowsClipboardTests : public QObject
 {
@@ -18,21 +17,17 @@ class XWindowsClipboardTests : public QObject
 private Q_SLOTS:
   // Test are run in order top to bottom
   void defaultCtor();
-  // Tests only work on X Windows
-#if !WINAPI_LIBEI && !WINAPI_PORTAL
   void initTestCase();
   void cleanupTestCase();
   void open();
   void singleFormat();
-#endif
+
 private:
   Log m_log;
-#if !WINAPI_LIBEI && !WINAPI_PORTAL
   const std::string m_testString = "deskflow test string";
   const std::string m_testString2 = "Another String";
-  Display *m_display;
-  Window m_window;
+  Display *m_display = nullptr;
+  Window m_window = None;
   XWindowsClipboard &getClipboard();
   std::unique_ptr<XWindowsClipboard> m_clipboard;
-#endif
 };

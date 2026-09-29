@@ -24,6 +24,7 @@ private Q_SLOTS:
   void deleteData_dontFreeData_keepsDataObject();
   void loop_addEventFromOtherThreadsWhileStarting_deliversAll();
   void waitForReady_afterLoopStarted_returns();
+  void newOneShotTimer_fromOtherThread_fires();
 
 private:
   Arch m_arch;

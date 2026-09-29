@@ -27,11 +27,17 @@ public:
   }
 
   QList<QStringList> m_commands;
+  QStringList m_versionMismatchCommands;
 
 private:
   void processCommand(QLocalSocket *, const QString &, const QStringList &parts) override
   {
     m_commands.append(parts);
+  }
+
+  QStringList versionMismatchCommands() const override
+  {
+    return m_versionMismatchCommands;
   }
 };
 
@@ -60,20 +66,29 @@ QStringList readLines(QLocalSocket &socket, qsizetype count)
   return lines;
 }
 
-bool connectClient(QLocalSocket &client, const QString &name)
+QString helloMessage()
+{
+  return QStringLiteral("hello=%1+%2").arg(kVersion, kVersionGitSha);
+}
+
+// A round trip guarantees the server has registered the client.
+bool connectWithoutHello(QLocalSocket &client, const QString &name)
 {
   client.connectToServer(name);
   if (!client.waitForConnected(1000)) {
     return false;
   }
-  // A round trip guarantees the server has registered the client.
   client.write("noop\n");
   return readLines(client, 1) == QStringList{QStringLiteral("ok")};
 }
 
-QString helloMessage()
+bool connectClient(QLocalSocket &client, const QString &name)
 {
-  return QStringLiteral("hello=%1+%2").arg(kVersion, kVersionGitSha);
+  if (!connectWithoutHello(client, name)) {
+    return false;
+  }
+  client.write(helloMessage().toUtf8() + '\n');
+  return readLines(client, 1) == QStringList{helloMessage()};
 }
 
 } // namespace
@@ -211,6 +226,75 @@ void IpcServerTests::pendingMessagesAreCapped()
   QCOMPARE(lines.size(), 101);
   QCOMPARE(lines.at(1), QStringLiteral("event=50"));
   QCOMPARE(lines.last(), QStringLiteral("event=149"));
+}
+
+void IpcServerTests::commandBeforeHelloIsRefused()
+{
+  const auto name = uniqueServerName();
+  const auto server = startServer(name);
+  QLocalSocket client;
+  QVERIFY(connectWithoutHello(client, name));
+
+  client.write("custom=early\n");
+  QCOMPARE(readLines(client, 1), QStringList{QStringLiteral("error=hello required")});
+
+  client.write(helloMessage().toUtf8() + "\ncustom=late\n");
+  QTRY_COMPARE(server->m_commands.size(), 1);
+  QCOMPARE(server->m_commands.at(0), (QStringList{"custom", "late"}));
+}
+
+void IpcServerTests::versionMismatchDisconnects()
+{
+  const auto name = uniqueServerName();
+  const auto server = startServer(name);
+  QLocalSocket client;
+  QVERIFY(connectWithoutHello(client, name));
+
+  client.write("hello=0.0.0+other\ncustom=x\n");
+  const auto lines = readLines(client, 1);
+  QVERIFY(!lines.isEmpty());
+  QVERIFY(lines.at(0).startsWith(QStringLiteral("versionMismatch=")));
+  QTRY_COMPARE(client.state(), QLocalSocket::UnconnectedState);
+  QVERIFY(server->m_commands.isEmpty());
+}
+
+void IpcServerTests::versionMismatchKeepsAllowedCommands()
+{
+  const auto name = uniqueServerName();
+  const auto server = startServer(name);
+  server->m_versionMismatchCommands = {QStringLiteral("stop")};
+  QLocalSocket client;
+  QVERIFY(connectWithoutHello(client, name));
+
+  client.write("hello=0.0.0+other\ncustom=x\nstop\n");
+  const auto lines = readLines(client, 2);
+  QCOMPARE(lines.size(), 2);
+  QVERIFY(lines.at(0).startsWith(QStringLiteral("versionMismatch=")));
+  QCOMPARE(lines.at(1), QStringLiteral("error=hello required"));
+  QTRY_COMPARE(server->m_commands.size(), 1);
+  QCOMPARE(server->m_commands.at(0), QStringList{QStringLiteral("stop")});
+  QCOMPARE(client.state(), QLocalSocket::ConnectedState);
+
+  // That GUI waits for this before it starts its own core.
+  server->broadcastCommand(QStringLiteral("bye"));
+  QCOMPARE(readLines(client, 1), QStringList{QStringLiteral("bye")});
+}
+
+void IpcServerTests::broadcastSkipsClientsWithoutHello()
+{
+  const auto name = uniqueServerName();
+  const auto server = startServer(name);
+  QLocalSocket ready;
+  QVERIFY(connectClient(ready, name));
+  QLocalSocket pending;
+  QVERIFY(connectWithoutHello(pending, name));
+
+  server->broadcastCommand(QStringLiteral("connectionState"), QStringLiteral("Listening"));
+  QCOMPARE(readLines(ready, 1), QStringList{QStringLiteral("connectionState=Listening")});
+
+  // Anything broadcast to it would have arrived before the reply to its hello.
+  pending.write(helloMessage().toUtf8() + '\n');
+  QCOMPARE(readLines(pending, 1), QStringList{helloMessage()});
 }
 
 QTEST_MAIN(IpcServerTests)

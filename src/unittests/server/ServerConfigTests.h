@@ -26,6 +26,8 @@ private Q_SLOTS:
   void read_links();
   void read_linkToAlias_usesCanonicalName();
   void read_optionsBuildFilterRules();
+  void copy_clonesFilterRules();
+  void read_takesSettingsFromOptions();
   void read_ignoresMovedSectionsAndComments();
   void read_invalid_data();
   void read_invalid();
@@ -36,5 +38,4 @@ private Q_SLOTS:
 
 private:
   Arch m_arch;
-  QTemporaryDir m_settingsDir;
 };

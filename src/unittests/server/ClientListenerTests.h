@@ -25,6 +25,8 @@ private Q_SLOTS:
   void hello_invalidName_rejected_data();
   void hello_invalidName_rejected();
   void pendingLimit_refusesConnectionsBeyondCap();
+  void pendingLimit_oneAddress_leavesRoomForOthers();
+  void listenError_listensAgain();
 
 private:
   Arch m_arch;

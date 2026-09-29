@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include "base/Log.h"
+
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -16,7 +18,10 @@ class PlatformScreenTests : public QObject
 private Q_SLOTS:
   void initTestCase();
   void needsInputFilterBeforeEnable_default_false();
+  void screenLeave_secondaryButtonHeld_releasesButton();
+  void screenReconfigure_logsCurrentSides();
 
 private:
   QTemporaryDir m_dir;
+  Log m_log;
 };

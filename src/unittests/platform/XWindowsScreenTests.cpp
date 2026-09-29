@@ -29,24 +29,22 @@ public:
     return "en";
   }
 };
-
-bool haveDisplay()
-{
-  Display *display = XOpenDisplay(nullptr);
-  if (display == nullptr) {
-    return false;
-  }
-  XCloseDisplay(display);
-  return true;
-}
 } // namespace
 
 void XWindowsScreenTests::initTestCase()
 {
   m_arch.init();
   m_log.setFilter(LogLevel::Level::Error);
-  if (!haveDisplay()) {
+  m_display = XOpenDisplay(nullptr);
+  if (m_display == nullptr) {
     QSKIP("needs an X server");
+  }
+}
+
+void XWindowsScreenTests::cleanupTestCase()
+{
+  if (m_display != nullptr) {
+    XCloseDisplay(m_display);
   }
 }
 

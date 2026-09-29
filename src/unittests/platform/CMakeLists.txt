@@ -1,6 +1,14 @@
 # SPDX-FileCopyrightText: (C) 2025 Deskflow Developers
 # SPDX-License-Identifier: MIT
 
+create_test(
+  NAME EiClipboardTests
+  DEPENDS platform
+  LIBS base arch
+  SOURCE EiClipboardTests.cpp
+  WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/platform"
+)
+
 if (WIN32)
   create_test(
     NAME MSWindowsClipboardTests
@@ -62,6 +70,13 @@ elseif(UNIX)
       DEPENDS platform
       LIBS base arch
       SOURCE XWindowsKeyStateTests.cpp
+      WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/platform"
+    )
+    create_test(
+      NAME XkbLayoutParserTests
+      DEPENDS platform
+      LIBS base arch
+      SOURCE XkbLayoutParserTests.cpp
       WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/platform"
     )
     create_test(
