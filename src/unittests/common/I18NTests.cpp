@@ -6,6 +6,8 @@
 
 #include "I18NTests.h"
 
+#include "../TestSettings.h"
+
 #include "common/I18N.h"
 #include "common/Settings.h"
 #include <QDir>
@@ -14,11 +16,8 @@
 
 void I18NTests::initTestCase()
 {
-  QFile oldSettings(m_settingsFile);
-  if (oldSettings.exists())
-    oldSettings.remove();
-  Settings::setSettingsFile(m_settingsFile);
-  Settings::setStateFile(m_stateFile);
+  QVERIFY(m_dir.isValid());
+  useTestSettings(m_dir);
 
   m_myTDir = QStringLiteral("%1/translations").arg(QCoreApplication::applicationDirPath());
   const auto srcTDir = QStringLiteral("%1/../../../translations").arg(QCoreApplication::applicationDirPath());

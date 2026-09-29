@@ -47,7 +47,7 @@ public:
   //! @name manipulators
   //@{
 
-  void setNetworkDataForCurrentThread(void *);
+  void setNetworkDataForThread(ArchThread, void *);
 
   //@}
   //! @name accessors

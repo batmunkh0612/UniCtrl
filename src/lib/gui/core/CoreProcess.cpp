@@ -374,6 +374,39 @@ void CoreProcess::handleLogLines(const QString &text)
   }
 }
 
+void CoreProcess::connectCoreIpc()
+{
+  if (m_processState != ProcessState::Started) {
+    return;
+  }
+
+  if (m_coreIpcClient) {
+    m_coreIpcClient->disconnectFromServer();
+    m_coreIpcClient->deleteLater();
+    m_coreIpcClient = nullptr;
+  }
+
+  m_coreIpcClient = new ipc::CoreIpcClient(this);
+
+  // queued so a modal dialog opened by a handler can't block readyRead and strand later messages
+  connect(
+      m_coreIpcClient, &ipc::CoreIpcClient::commandReceived, this, &CoreProcess::onCoreIpcMessageReceived,
+      Qt::QueuedConnection
+  );
+  connect(m_coreIpcClient, &ipc::CoreIpcClient::connected, this, [] { qDebug("connected to core ipc server"); });
+  connect(m_coreIpcClient, &ipc::CoreIpcClient::connectionFailed, this, [] {
+    qWarning("failed to establish core ipc connection");
+  });
+  connect(m_coreIpcClient, &ipc::CoreIpcClient::serverShutdown, this, [this, client = m_coreIpcClient] {
+    qDebug("core ipc server shut down cleanly");
+    client->deleteLater();
+    if (m_coreIpcClient == client)
+      m_coreIpcClient = nullptr;
+  });
+
+  m_coreIpcClient->connectToServer();
+}
+
 void CoreProcess::start(std::optional<ProcessMode> processModeOption)
 {
   if (m_processState == ProcessState::Started) {
@@ -452,39 +485,7 @@ void CoreProcess::start(std::optional<ProcessMode> processModeOption)
         }
 
         // Delay briefly to give the core process time to start its IPC server.
-        QTimer::singleShot(kRetryDelay, this, [this] {
-          if (m_processState != ProcessState::Started) {
-            return;
-          }
-
-          if (m_coreIpcClient) {
-            m_coreIpcClient->disconnectFromServer();
-            m_coreIpcClient->deleteLater();
-            m_coreIpcClient = nullptr;
-          }
-
-          m_coreIpcClient = new ipc::CoreIpcClient(this);
-
-          // queued so a modal dialog opened by a handler can't block readyRead and strand later messages
-          connect(
-              m_coreIpcClient, &ipc::CoreIpcClient::commandReceived, this, &CoreProcess::onCoreIpcMessageReceived,
-              Qt::QueuedConnection
-          );
-          connect(m_coreIpcClient, &ipc::CoreIpcClient::connected, this, [] {
-            qDebug("connected to core ipc server");
-          });
-          connect(m_coreIpcClient, &ipc::CoreIpcClient::connectionFailed, this, [] {
-            qWarning("failed to establish core ipc connection");
-          });
-          connect(m_coreIpcClient, &ipc::CoreIpcClient::serverShutdown, this, [this, client = m_coreIpcClient] {
-            qDebug("core ipc server shut down cleanly");
-            client->deleteLater();
-            if (m_coreIpcClient == client)
-              m_coreIpcClient = nullptr;
-          });
-
-          m_coreIpcClient->connectToServer();
-        });
+        QTimer::singleShot(kRetryDelay, this, &CoreProcess::connectCoreIpc);
       },
       static_cast<Qt::ConnectionType>(Qt::SingleShotConnection | Qt::QueuedConnection)
   );
@@ -663,23 +664,6 @@ void CoreProcess::onCoreIpcMessageReceived(const QString &command, const QString
   } else if (command == "missingKeyboardLayouts") {
     Q_EMIT missingKeyboardLayouts(args);
   }
-}
-
-bool CoreProcess::checkSecureSocket(const QString &line)
-{
-  static const QString tlsCheckString = "network encryption protocol: ";
-  const auto index = line.indexOf(tlsCheckString, 0, Qt::CaseInsensitive);
-  if (index == -1) {
-    return false;
-  }
-
-  Q_EMIT secureSocket(true);
-  if (const auto ssv = line.mid(index + tlsCheckString.size()); ssv != m_secureSocketVersion) {
-    m_secureSocketVersion = ssv;
-    Q_EMIT securityLevelChanged(ssv);
-  }
-
-  return true;
 }
 
 QString CoreProcess::correctedAddress(const QString &address) const

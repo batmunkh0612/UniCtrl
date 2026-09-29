@@ -6,14 +6,18 @@
 
 #include "SettingsTests.h"
 
-#include <QFile>
+#include <QCoreApplication>
 #include <QSignalSpy>
+#include <QThread>
+
+#include <atomic>
 
 void SettingsTests::initTestCase()
 {
-  QFile oldSettings(m_settingsFile);
-  if (oldSettings.exists())
-    oldSettings.remove();
+  QVERIFY(m_dir.isValid());
+  // Settings reads these when first constructed; keep it off the user's real files
+  qputenv("XDG_CONFIG_HOME", m_dir.path().toLocal8Bit());
+  qputenv("XDG_STATE_HOME", m_dir.path().toLocal8Bit());
 }
 
 void SettingsTests::setSettingsFile()
@@ -109,6 +113,39 @@ void SettingsTests::checkClearState()
   Settings::clearState();
 
   QVERIFY(!Settings::value(Settings::Gui::WindowGeometry).toRect().isValid());
+}
+
+void SettingsTests::concurrentAccess()
+{
+  const auto otherFile = QStringLiteral("%1/Other.conf").arg(m_settingsPathTemp);
+  std::atomic_bool stop = false;
+
+  QList<QThread *> threads;
+  for (const auto &key : {Settings::Core::ScreenEnterCommand, Settings::Core::ScreenExitCommand}) {
+    threads.append(QThread::create([&stop, key] {
+      for (int i = 0; !stop; ++i) {
+        Settings::setValue(key, QString::number(i));
+        std::ignore = Settings::value(key);
+        std::ignore = Settings::tlsDir();
+      }
+    }));
+    threads.last()->start();
+  }
+
+  // Swapping the file replaces the QSettings instance the workers are using.
+  for (int i = 0; i < 200; ++i) {
+    Settings::setSettingsFile(i % 2 ? otherFile : m_settingsFile);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  }
+
+  stop = true;
+  for (auto *thread : std::as_const(threads)) {
+    QVERIFY(thread->wait(10000));
+    delete thread;
+  }
+
+  Settings::setSettingsFile(m_settingsFile);
+  QVERIFY(Settings::settingsFile().endsWith(m_settingsFile));
 }
 
 QTEST_MAIN(SettingsTests)

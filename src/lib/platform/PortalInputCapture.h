@@ -19,6 +19,7 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -149,9 +150,9 @@ private:
 
   EiScreen *m_screen = nullptr;
   IEventQueue *m_events = nullptr;
-  int m_portalVersion = 0;
+  [[maybe_unused]] int m_portalVersion = 0;
 
-  Thread *m_glibThread;
+  std::unique_ptr<Thread> m_glibThread;
   GMainLoop *m_glibMainLoop = nullptr;
 
   XdpPortal *m_portal = nullptr;
@@ -171,7 +172,7 @@ private:
   std::vector<XdpInputCapturePointerBarrier *> m_barriers;
   std::vector<BarrierInfo> m_barrierInfo;
 
-  EiClipboard *m_clipboard = nullptr;
+  std::unique_ptr<EiClipboard> m_clipboard;
 };
 
 } // namespace deskflow

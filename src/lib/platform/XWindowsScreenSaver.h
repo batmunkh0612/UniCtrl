@@ -40,12 +40,13 @@ public:
   */
   bool handleXEvent(const XEvent *);
 
-  //! Destroy without the display
+  //! Forget the display
   /*!
-  Tells this object to delete itself without using the X11 display.
-  It may leak some resources as a result.
+  Tells this object to stop using the X11 display, so that destroying
+  it afterwards does not touch the display.  It may leak some resources
+  as a result.
   */
-  void destroy();
+  void detachDisplay();
 
   //@}
 

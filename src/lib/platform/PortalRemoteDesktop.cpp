@@ -26,7 +26,7 @@ PortalRemoteDesktop::PortalRemoteDesktop(EiScreen *screen, IEventQueue *events)
   m_glibMainLoop = g_main_loop_new(nullptr, true);
 
   auto tMethodJob = new TMethodJob<PortalRemoteDesktop>(this, &PortalRemoteDesktop::glibThread);
-  m_glibThread = new Thread(tMethodJob);
+  m_glibThread = std::make_unique<Thread>(tMethodJob);
 
   reconnect(0);
 }
@@ -39,8 +39,7 @@ PortalRemoteDesktop::~PortalRemoteDesktop()
   if (m_glibThread != nullptr) {
     m_glibThread->cancel();
     m_glibThread->wait();
-    delete m_glibThread;
-    m_glibThread = nullptr;
+    m_glibThread.reset();
 
     g_main_loop_unref(m_glibMainLoop);
     m_glibMainLoop = nullptr;

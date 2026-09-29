@@ -26,12 +26,13 @@
 
 ClientListener::ClientListener(
     const NetworkAddress &address, std::unique_ptr<ISocketFactory> socketFactory, IEventQueue *events,
-    SecurityLevel securityLevel
+    SecurityLevel securityLevel, double handshakeTimeout
 )
     : m_socketFactory{std::move(socketFactory)},
       m_events(events),
       m_securityLevel(securityLevel),
-      m_address(address)
+      m_address(address),
+      m_handshakeTimeout(handshakeTimeout)
 {
   assert(m_socketFactory != nullptr);
 
@@ -74,10 +75,10 @@ ClientProxy *ClientListener::getNextClient()
 
 void ClientListener::start()
 {
-  m_listen = m_socketFactory->createListen(ARCH->getAddrFamily(m_address.getAddress()), m_securityLevel);
+  m_listen.reset(m_socketFactory->createListen(ARCH->getAddrFamily(m_address.getAddress()), m_securityLevel));
 
   // setup event handler
-  m_events->addHandler(EventTypes::ListenSocketConnecting, m_listen, [this](const auto &) {
+  m_events->addHandler(EventTypes::ListenSocketConnecting, m_listen->getEventTarget(), [this](const auto &) {
     handleClientConnecting();
   });
 
@@ -107,7 +108,7 @@ void ClientListener::stop()
     client = getNextClient();
   }
 
-  m_events->removeHandler(ListenSocketConnecting, m_listen);
+  m_events->removeHandler(ListenSocketConnecting, m_listen->getEventTarget());
   cleanupListenSocket();
   cleanupClientSockets();
 }
@@ -130,8 +131,19 @@ void ClientListener::handleClientConnecting()
   if (!socket)
     return;
 
+  if (m_clientSockets.size() + m_newClients.size() >= s_maxPendingClients) {
+    LOG_WARN("too many pending client connections, refusing new connection");
+    return;
+  }
+
   auto rawSocketPointer = socket.release();
-  m_clientSockets.insert(rawSocketPointer);
+  auto *timer = m_events->newOneShotTimer(m_handshakeTimeout, rawSocketPointer->getEventTarget());
+  m_clientSockets.emplace(rawSocketPointer, timer);
+
+  m_events->addHandler(EventTypes::Timer, rawSocketPointer->getEventTarget(), [this, rawSocketPointer](const auto &) {
+    LOG_WARN("client did not complete the connection handshake in time");
+    removeClientSocket(rawSocketPointer);
+  });
 
   m_events->addHandler(
       EventTypes::ClientListenerAccepted, rawSocketPointer->getEventTarget(),
@@ -157,8 +169,9 @@ void ClientListener::handleClientAccepted(IDataSocket *socket)
 {
   LOG_INFO("accepted client connection");
 
-  // filter socket messages, including a packetizing filter
-  deskflow::IStream *stream = new PacketStreamFilter(m_events, socket, false);
+  // the stream filter adopts the socket, so from here on the client proxy owns it
+  forgetClientSocket(socket);
+  deskflow::IStream *stream = new PacketStreamFilter(m_events, socket, true);
   assert(m_server != nullptr);
 
   // create proxy for unknown client
@@ -171,15 +184,11 @@ void ClientListener::handleClientAccepted(IDataSocket *socket)
     handleUnknownClient(client);
   });
   m_events->addHandler(EventTypes::ClientProxyUnknownFailure, client, [this, client](const auto &) {
-    auto *filter = dynamic_cast<StreamFilter *>(client->getStream());
-    IDataSocket *socket = nullptr;
-    if (filter && !filter->adoptedStream()) {
-      socket = dynamic_cast<IDataSocket *>(filter->getStream());
+    // the client may have queued a rejection (e.g. EBAD) that closing would drop
+    if (auto *failed = client->getStream(); failed) {
+      failed->flush();
     }
     removeUnknownClient(client);
-    if (socket) {
-      removeClientSocket(socket);
-    }
   });
 }
 
@@ -216,34 +225,35 @@ void ClientListener::handleClientDisconnected(ClientProxy *client)
     if (*i == client) {
       m_waitingClients.erase(i);
       m_events->removeHandler(EventTypes::ClientProxyDisconnected, client);
-
-      // pull out the socket before deleting the client so
-      // we know which socket we no longer need
-      auto *socket = static_cast<IDataSocket *>(client->getStream());
       delete client;
-      removeClientSocket(socket);
-
       break;
     }
   }
 }
 
+void ClientListener::forgetClientSocket(IDataSocket *socket)
+{
+  if (auto it = m_clientSockets.find(socket); it != m_clientSockets.end()) {
+    m_events->deleteTimer(it->second);
+    m_clientSockets.erase(it);
+  }
+  m_events->removeHandlers(socket->getEventTarget());
+}
+
 void ClientListener::removeClientSocket(IDataSocket *socket)
 {
-  m_clientSockets.erase(socket);
-  m_events->removeHandlers(socket->getEventTarget());
+  forgetClientSocket(socket);
   delete socket;
 }
 
 void ClientListener::cleanupListenSocket()
 {
-  delete m_listen;
+  m_listen.reset();
 }
 
 void ClientListener::cleanupClientSockets()
 {
-  for (auto client : m_clientSockets) {
-    delete client;
+  while (!m_clientSockets.empty()) {
+    removeClientSocket(m_clientSockets.begin()->first);
   }
-  m_clientSockets.clear();
 }

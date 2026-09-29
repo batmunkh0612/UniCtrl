@@ -99,20 +99,23 @@ std::unique_ptr<IDataSocket> TCPListenSocket::accept()
 {
   std::unique_ptr<IDataSocket> socket;
   try {
-    socket = std::make_unique<TCPSocket>(m_events, m_socketMultiplexer, ARCH->acceptSocket(m_socket, nullptr));
-    setListeningJob();
-    return socket;
-  } catch (ArchNetworkException &) {
-    if (socket) {
-      setListeningJob();
+    if (auto accepted = ARCH->acceptSocket(m_socket, nullptr); accepted != nullptr) {
+      std::unique_ptr<TCPSocket> tcpSocket;
+      try {
+        tcpSocket = std::make_unique<TCPSocket>(m_events, m_socketMultiplexer, accepted);
+      } catch (...) {
+        ARCH->closeSocket(accepted);
+        throw;
+      }
+      tcpSocket->refreshJob();
+      socket = std::move(tcpSocket);
     }
-    return nullptr;
-  } catch (std::exception &ex) {
-    if (socket) {
-      setListeningJob();
-    }
-    throw ex;
+  } catch (const std::exception &e) {
+    LOG_WARN("failed to accept connection: %s", e.what());
   }
+  // serviceListening() dropped the job, so a missed re-arm would stop the server accepting forever
+  setListeningJob();
+  return socket;
 }
 
 void TCPListenSocket::setListeningJob()

@@ -21,11 +21,19 @@
 #include "arch/win32/ArchMiscWindows.h"
 #endif
 
-#include <QApplication>
 #include <QFileInfo>
 #include <QSharedMemory>
 #include <QTextStream>
 #include <QThread>
+
+#if defined(Q_OS_MACOS)
+// OSXScreen needs the Cocoa (NSApplication) event loop, which only a GUI application runs.
+#include <QGuiApplication>
+using CoreApplication = QGuiApplication;
+#else
+#include <QCoreApplication>
+using CoreApplication = QCoreApplication;
+#endif
 
 void qtMessageHandler(QtMsgType type, const QMessageLogContext &context, const QString &message)
 {
@@ -73,8 +81,8 @@ int main(int argc, char **argv)
   ArchMiscWindows::setInstanceWin32(GetModuleHandle(nullptr));
 #endif
 
-  QApplication::setApplicationName(QStringLiteral("%1 Core").arg(kAppName));
-  QApplication app(argc, argv);
+  CoreApplication::setApplicationName(QStringLiteral("%1 Core").arg(kAppName));
+  CoreApplication app(argc, argv);
 
   Arch arch;
   arch.init();
@@ -128,10 +136,10 @@ int main(int argc, char **argv)
   ipcServer->listen();
 
   QThread coreThread;
-  QObject::connect(&coreThread, &QThread::finished, &app, &QApplication::quit);
+  QObject::connect(&coreThread, &QThread::finished, &app, &CoreApplication::quit);
   coreApp->run(coreThread);
 
-  int exitCode = QApplication::exec();
+  int exitCode = CoreApplication::exec();
   coreThread.wait();
 
   if (exitCode == s_exitSuccess) {

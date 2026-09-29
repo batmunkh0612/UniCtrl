@@ -14,6 +14,7 @@
 #include "server/ClientProxy1_6.h"
 #include "server/ClientProxy1_7.h"
 #include "server/ClientProxy1_8.h"
+#include "server/ClientProxyUnknown.h"
 
 #include <memory>
 #include <string>
@@ -220,6 +221,30 @@ void ClientProxyTests::keyUp()
   ProxyUnderTest test(minor);
   test.proxy->keyUp(kKey, kMask, kButton);
   QCOMPARE(test.stream->take(), expected);
+}
+
+void ClientProxyTests::isValidName_data()
+{
+  QTest::addColumn<QByteArray>("name");
+  QTest::addColumn<bool>("valid");
+
+  QTest::newRow("plain") << QByteArray("laptop") << true;
+  QTest::newRow("utf8") << QByteArray("\xd0\xbd\xd0\xbe\xd1\x83\xd1\x82") << true;
+  QTest::newRow("empty") << QByteArray() << false;
+  QTest::newRow("newline") << QByteArray("laptop\nfake") << false;
+  QTest::newRow("carriage return") << QByteArray("laptop\r") << false;
+  QTest::newRow("nul") << QByteArray("lap\0top", 7) << false;
+  QTest::newRow("delete") << QByteArray("laptop\x7f") << false;
+  // the gui ipc joins connected client names with commas
+  QTest::newRow("comma") << QByteArray("laptop,fake") << false;
+}
+
+void ClientProxyTests::isValidName()
+{
+  QFETCH(QByteArray, name);
+  QFETCH(bool, valid);
+
+  QCOMPARE(ClientProxyUnknown::isValidName(name.toStdString()), valid);
 }
 
 QTEST_MAIN(ClientProxyTests)

@@ -62,9 +62,9 @@ bool ClientProxy1_6::recvClipboard()
     size_t size = ClipboardChunk::getExpectedSize(m_clipboardChunkState);
     LOG_DEBUG("receiving clipboard %d size=%zu", id, size);
   } else if (r == TransferState::Finished) {
-    LOG(
-        (CLOG_DEBUG "received client \"%s\" clipboard %d seqnum=%d, size=%zu", getName().c_str(), id, seq,
-         m_clipboardDataCached.size())
+    LOG_DEBUG(
+        "received client \"%s\" clipboard %d seqnum=%d, size=%zu", getName().c_str(), id, seq,
+        m_clipboardDataCached.size()
     );
     // save clipboard
     m_clipboard[id].m_clipboard.unmarshall(m_clipboardDataCached, 0);
@@ -73,7 +73,7 @@ bool ClientProxy1_6::recvClipboard()
     m_clipboardDataCached.shrink_to_fit();
 
     // notify
-    auto *info = new ClipboardInfo;
+    auto *info = static_cast<ClipboardInfo *>(malloc(sizeof(ClipboardInfo)));
     info->m_id = id;
     info->m_sequenceNumber = seq;
     m_events->addEvent(Event(EventTypes::ClipboardChanged, getEventTarget(), info));

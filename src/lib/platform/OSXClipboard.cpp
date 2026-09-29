@@ -21,11 +21,11 @@
 
 OSXClipboard::OSXClipboard() : m_time(0), m_pboard(nullptr)
 {
-  m_converters.push_back(new OSXClipboardHTMLConverter);
-  m_converters.push_back(new OSXClipboardBMPConverter);
-  m_converters.push_back(new OSXClipboardUTF8Converter);
-  m_converters.push_back(new OSXClipboardUTF16Converter);
-  m_converters.push_back(new OSXClipboardTextConverter);
+  m_converters.push_back(std::make_unique<OSXClipboardHTMLConverter>());
+  m_converters.push_back(std::make_unique<OSXClipboardBMPConverter>());
+  m_converters.push_back(std::make_unique<OSXClipboardUTF8Converter>());
+  m_converters.push_back(std::make_unique<OSXClipboardUTF16Converter>());
+  m_converters.push_back(std::make_unique<OSXClipboardTextConverter>());
 
   OSStatus createErr = PasteboardCreate(kPasteboardClipboard, &m_pboard);
   if (createErr != noErr) {
@@ -41,10 +41,7 @@ OSXClipboard::OSXClipboard() : m_time(0), m_pboard(nullptr)
   }
 }
 
-OSXClipboard::~OSXClipboard()
-{
-  clearConverters();
-}
+OSXClipboard::~OSXClipboard() = default;
 
 bool OSXClipboard::empty()
 {
@@ -91,20 +88,20 @@ void OSXClipboard::add(Format format, const std::string &data)
 
   for (ConverterList::const_iterator index = m_converters.begin(); index != m_converters.end(); ++index) {
 
-    IOSXClipboardConverter *converter = *index;
+    IOSXClipboardConverter *converter = index->get();
 
     // skip converters for other formats
     if (converter->getFormat() == format) {
       std::string osXData = converter->fromIClipboard(data);
       CFStringRef flavorType = converter->getOSXFormat();
       CFDataRef dataRef = CFDataCreate(kCFAllocatorDefault, (uint8_t *)osXData.data(), osXData.size());
-      PasteboardItemID itemID = 0;
+      PasteboardItemID itemID = nullptr;
 
       if (dataRef) {
         PasteboardPutItemFlavor(m_pboard, itemID, flavorType, dataRef, kPasteboardFlavorNoFlags);
 
         CFRelease(dataRef);
-        LOG_DEBUG("added %d bytes to clipboard format: %d", data.size(), format);
+        LOG_DEBUG("added %zu bytes to clipboard format: %d", data.size(), format);
       }
     }
   }
@@ -140,14 +137,12 @@ bool OSXClipboard::has(Format format) const
   PasteboardGetItemIdentifier(m_pboard, (CFIndex)1, &item);
 
   for (ConverterList::const_iterator index = m_converters.begin(); index != m_converters.end(); ++index) {
-    IOSXClipboardConverter *converter = *index;
+    IOSXClipboardConverter *converter = index->get();
     if (converter->getFormat() == format) {
       PasteboardFlavorFlags flags;
       CFStringRef type = converter->getOSXFormat();
 
-      OSStatus res;
-
-      if ((res = PasteboardGetItemFlavorFlags(m_pboard, item, type, &flags)) == noErr) {
+      if (PasteboardGetItemFlavorFlags(m_pboard, item, type, &flags) == noErr) {
         return true;
       }
     }
@@ -170,7 +165,7 @@ std::string OSXClipboard::get(Format format) const
   // find the converter for the first clipboard format we can handle
   IOSXClipboardConverter *converter = nullptr;
   for (ConverterList::const_iterator index = m_converters.begin(); index != m_converters.end(); ++index) {
-    converter = *index;
+    converter = index->get();
 
     PasteboardFlavorFlags flags;
     type = converter->getOSXFormat();
@@ -190,15 +185,11 @@ std::string OSXClipboard::get(Format format) const
   // get the clipboard data.
   CFDataRef buffer = nullptr;
   try {
-    OSStatus err = PasteboardCopyItemFlavorData(m_pboard, item, type, &buffer);
-
-    if (err != noErr) {
-      throw err;
+    if (OSStatus err = PasteboardCopyItemFlavorData(m_pboard, item, type, &buffer); err != noErr) {
+      LOG_DEBUG("failed to copy pasteboard data in OSXClipboard::get MacError (%d)", err);
+    } else {
+      result = std::string((char *)CFDataGetBytePtr(buffer), CFDataGetLength(buffer));
     }
-
-    result = std::string((char *)CFDataGetBytePtr(buffer), CFDataGetLength(buffer));
-  } catch (OSStatus err) {
-    LOG_DEBUG("exception thrown in OSXClipboard::get MacError (%d)", err);
   } catch (...) {
     LOG_DEBUG("unknown exception in OSXClipboard::get");
     RETHROW_THREADEXCEPTION
@@ -208,15 +199,4 @@ std::string OSXClipboard::get(Format format) const
     CFRelease(buffer);
 
   return converter->toIClipboard(result);
-}
-
-void OSXClipboard::clearConverters()
-{
-  if (m_pboard == nullptr)
-    return;
-
-  for (ConverterList::iterator index = m_converters.begin(); index != m_converters.end(); ++index) {
-    delete *index;
-  }
-  m_converters.clear();
 }

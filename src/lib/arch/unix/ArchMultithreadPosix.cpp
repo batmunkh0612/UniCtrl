@@ -10,10 +10,12 @@
 #include "arch/Arch.h"
 #include "arch/ArchException.h"
 
+#include <atomic>
 #include <cerrno>
 #include <signal.h>
 #include <sys/time.h>
 #include <time.h>
+#include <unistd.h>
 
 #define SIGWAKEUP SIGUSR1
 
@@ -34,9 +36,22 @@ class ArchThreadImpl
 {
 public:
   ArchThreadImpl() = default;
+  ArchThreadImpl(const ArchThreadImpl &) = delete;
+  ArchThreadImpl &operator=(const ArchThreadImpl &) = delete;
+
+  ~ArchThreadImpl()
+  {
+    // the unblock pipe from ArchNetworkBSD::getUnblockPipeForThread()
+    if (auto *unblockPipe = static_cast<int *>(m_networkData); unblockPipe != nullptr) {
+      close(unblockPipe[0]);
+      close(unblockPipe[1]);
+      delete[] unblockPipe;
+    }
+  }
 
 public:
-  int m_refCount = 1;
+  // closed by both the thread itself and its owner, from different threads
+  std::atomic<int> m_refCount = 1;
   IArchMultithread::ThreadID m_id = 0;
   pthread_t m_thread;
   IArchMultithread::ThreadFunc m_func = nullptr;
@@ -101,13 +116,20 @@ ArchMultithreadPosix::ArchMultithreadPosix()
 ArchMultithreadPosix::~ArchMultithreadPosix()
 {
   assert(s_instance != nullptr);
+  // the main thread and foreign threads that called in are never closed;
+  // workers (m_func set) stay owned by their refcount
+  std::scoped_lock lock{m_threadMutex};
+  for (const auto *thread : m_threadList) {
+    if (thread->m_func == nullptr) {
+      delete thread;
+    }
+  }
   s_instance = nullptr;
 }
 
-void ArchMultithreadPosix::setNetworkDataForCurrentThread(void *data)
+void ArchMultithreadPosix::setNetworkDataForThread(ArchThread thread, void *data)
 {
   std::scoped_lock lock{m_threadMutex};
-  ArchThreadImpl *thread = find(pthread_self());
   thread->m_networkData = data;
 }
 
@@ -208,7 +230,7 @@ bool ArchMultithreadPosix::waitCondVar(ArchCond cond, ArchMutex mutex, double ti
 ArchMutex ArchMultithreadPosix::newMutex()
 {
   pthread_mutexattr_t attr;
-  int status = pthread_mutexattr_init(&attr);
+  [[maybe_unused]] int status = pthread_mutexattr_init(&attr);
   assert(status == 0);
   auto *mutex = new ArchMutexImpl;
   status = pthread_mutex_init(&mutex->m_mutex, &attr);
@@ -378,8 +400,7 @@ void ArchMultithreadPosix::cancelThread(ArchThread thread)
 void ArchMultithreadPosix::setPriorityOfThread(ArchThread thread, int /*n*/)
 {
   assert(thread != nullptr);
-
-  // FIXME
+  // thread priorities are not adjusted on POSIX
 }
 
 void ArchMultithreadPosix::testCancelThread()

@@ -147,11 +147,9 @@ void ScreenSetupView::startDrag(Qt::DropActions)
 
 void ScreenSetupView::initViewItemOption(QStyleOptionViewItem *option) const
 {
-  // HACK make a basic widget and init from it
-  auto w = new QWidget();
-  option->initFrom(w);
-  w->deleteLater();
-  delete w;
+  // initFrom takes palette, font and direction defaults from a plain widget
+  QWidget defaults;
+  option->initFrom(&defaults);
 
   option->decorationSize = QSize(96, 96);
   option->showDecorationSelected = true;

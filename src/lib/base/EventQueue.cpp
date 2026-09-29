@@ -33,7 +33,9 @@ static void interrupt(Arch::ThreadSignal, void *data)
 // EventQueue
 //
 
-EventQueue::EventQueue() : m_readyMutex(new Mutex), m_readyCondVar(new CondVar<bool>(m_readyMutex, false))
+EventQueue::EventQueue()
+    : m_readyMutex(std::make_unique<Mutex>()),
+      m_readyCondVar(std::make_unique<CondVar<bool>>(m_readyMutex.get(), false))
 {
   ARCH->setSignalHandler(Arch::ThreadSignal::Interrupt, &interrupt, this);
   ARCH->setSignalHandler(Arch::ThreadSignal::Terminate, &interrupt, this);
@@ -42,9 +44,6 @@ EventQueue::EventQueue() : m_readyMutex(new Mutex), m_readyCondVar(new CondVar<b
 
 EventQueue::~EventQueue()
 {
-  delete m_readyCondVar;
-  delete m_readyMutex;
-
   ARCH->setSignalHandler(Arch::ThreadSignal::Interrupt, nullptr, nullptr);
   ARCH->setSignalHandler(Arch::ThreadSignal::Terminate, nullptr, nullptr);
 }
@@ -53,17 +52,18 @@ int EventQueue::loop()
 {
   m_buffer->init();
   {
-    Lock lock(m_readyMutex);
+    // drain and flip the flag under one lock so addEvent() on another
+    // thread can't push to m_pending after the drain
+    Lock lock(m_readyMutex.get());
+    while (!m_pending.empty()) {
+      LOG_DEBUG("add pending events to buffer");
+      addEventToBuffer(std::move(m_pending.front()));
+      m_pending.pop();
+    }
     *m_readyCondVar = true;
-    m_readyCondVar->signal();
+    m_readyCondVar->broadcast();
   }
   LOG_DEBUG("event queue is ready");
-  while (!m_pending.empty()) {
-    LOG_DEBUG("add pending events to buffer");
-    Event &event = m_pending.front();
-    addEventToBuffer(std::move(event));
-    m_pending.pop();
-  }
 
   Event event;
   getEvent(event);
@@ -85,7 +85,7 @@ void EventQueue::adoptBuffer(IEventQueueBuffer *buffer)
 
   LOG_DEBUG("adopting new buffer");
 
-  if (m_events.size() != 0) {
+  if (!m_events.empty()) {
     // this can come as a nasty surprise to programmers expecting
     // their events to be raised, only to have them deleted.
     LOG_DEBUG("discarding %d event(s)", m_events.size());
@@ -205,7 +205,11 @@ void EventQueue::addEvent(Event &&event)
   if ((event.getFlags() & Event::EventFlags::DeliverImmediately) != 0) {
     dispatchEvent(event);
     Event::deleteData(event);
-  } else if (!(*m_readyCondVar)) {
+    return;
+  }
+
+  Lock lock(m_readyMutex.get());
+  if (!(*m_readyCondVar)) {
     m_pending.push(std::move(event));
   } else {
     addEventToBuffer(std::move(event));
@@ -417,13 +421,15 @@ void *EventQueue::getSystemTarget()
 
 void EventQueue::waitForReady() const
 {
-  double timeout = Arch::time() + 10;
-  Lock lock(m_readyMutex);
+  const double timeout = Arch::time() + 10;
+  Lock lock(m_readyMutex.get());
 
-  while (!m_readyCondVar->wait()) {
-    if (Arch::time() > timeout) {
-      throw std::runtime_error("event queue is not ready within 5 sec");
+  while (!(*m_readyCondVar)) {
+    const double remaining = timeout - Arch::time();
+    if (remaining <= 0.0) {
+      throw std::runtime_error("event queue is not ready within 10 sec");
     }
+    m_readyCondVar->wait(remaining);
   }
 }
 

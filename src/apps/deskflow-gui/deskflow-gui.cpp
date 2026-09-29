@@ -33,7 +33,7 @@
 #endif
 
 #if !defined(Q_OS_MACOS) && !defined(Q_OS_WIN)
-#include "platform/XDGPortalRegistry.h"
+#include "common/XDGPortalRegistry.h"
 #endif
 
 using namespace deskflow::gui;

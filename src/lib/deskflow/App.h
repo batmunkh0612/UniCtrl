@@ -109,6 +109,12 @@ public:
 
   void handleScreenError() const;
 
+  /**
+   * @brief Runs the user's screen enter or exit command when it is enabled in the settings
+   * @param entered true after the screen was entered, false after it was left
+   */
+  static void runScreenCommand(bool entered);
+
   void updateExitCode(int errorCode)
   {
     m_exitCode = errorCode;

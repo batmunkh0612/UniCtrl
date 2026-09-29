@@ -40,6 +40,9 @@ public:
   */
   ClientProxy *orphanClientProxy();
 
+  //! Returns true if \p name is acceptable as a client's screen name
+  static bool isValidName(const std::string &name);
+
   //! Get the stream
   deskflow::IStream *getStream()
   {

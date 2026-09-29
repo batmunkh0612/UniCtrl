@@ -47,7 +47,7 @@ class OSXScreen : public PlatformScreen
 public:
   OSXScreen(IEventQueue *events, bool isPrimary, bool enableLangSync = false);
 
-  virtual ~OSXScreen();
+  ~OSXScreen() override;
 
   IEventQueue *getEvents() const
   {
@@ -160,11 +160,6 @@ private:
 
   bool checkAXPermissions();
 
-  // global hotkey operating mode
-  static bool isGlobalHotKeyOperatingModeAvailable();
-  static void setGlobalHotKeysEnabled(bool enabled);
-  static bool getGlobalHotKeysEnabled();
-
   // Quartz event tap support
   static CGEventRef handleCGInputEvent(CGEventTapProxy proxy, CGEventType type, CGEventRef event, void *refcon);
   static CGEventRef
@@ -253,14 +248,14 @@ private:
   bool m_cursorHidden;
 
   // keyboard stuff
-  OSXKeyState *m_keyState;
+  std::unique_ptr<OSXKeyState> m_keyState;
 
   // clipboards
   OSXClipboard m_pasteboard;
   uint32_t m_sequenceNumber;
 
   // screen saver stuff
-  OSXScreenSaver *m_screensaver;
+  std::unique_ptr<OSXScreenSaver> m_screensaver;
   bool m_screensaverNotify;
 
   // clipboard stuff
@@ -280,9 +275,9 @@ private:
   EventHandlerRef m_switchEventHandlerRef;
 
   // sleep / wakeup
-  Mutex *m_pmMutex;
-  Thread *m_pmWatchThread;
-  CondVar<bool> *m_pmThreadReady;
+  std::unique_ptr<Mutex> m_pmMutex;
+  std::unique_ptr<Thread> m_pmWatchThread;
+  std::unique_ptr<CondVar<bool>> m_pmThreadReady;
   CFRunLoopRef m_pmRunloop;
   io_connect_t m_pmRootPort;
   IOPMAssertionID m_userActivityAssertionID = kIOPMNullAssertionID;
@@ -294,10 +289,6 @@ private:
   uint32_t m_activeModifierHotKey;
   KeyModifierMask m_activeModifierHotKeyMask;
   HotKeyToIDMap m_hotKeyToIDMap;
-
-  // global hotkey operating mode
-  static bool s_testedForGHOM;
-  static bool s_hasGHOM;
 
   // Quartz input event support
   CFMachPortRef m_eventTapPort;
@@ -316,10 +307,8 @@ private:
   std::unique_ptr<Thread> m_getDropTargetThread;
   std::string m_dropTarget;
 
-  Mutex *m_carbonLoopMutex;
-  CondVar<bool> *m_carbonLoopReady;
+  std::unique_ptr<Mutex> m_carbonLoopMutex;
+  std::unique_ptr<CondVar<bool>> m_carbonLoopReady;
 
   OSXPowerManager m_powerManager;
-
-  class OSXScreenImpl *m_impl;
 };

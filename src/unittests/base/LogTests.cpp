@@ -24,7 +24,7 @@ QString sanitizeBuffer(const std::stringstream &in)
 
 void LogTests::initTestCase()
 {
-  std::setlocale(LC_NUMERIC, "C");
+  std::setlocale(LC_NUMERIC, "C"); // NOLINT(concurrency-mt-unsafe,cert-err33-c): single-threaded test setup
   m_log.setFilter(LogLevel::Level::Debug);
 }
 

@@ -19,6 +19,8 @@ add_library(common STATIC
   Hotkey.h
   I18N.h
   I18N.cpp
+  IpcUtils.cpp
+  IpcUtils.h
   KeyModifierID.h
   KeyboardModifier.h
   KeySequence.h
@@ -28,6 +30,8 @@ add_library(common STATIC
   PlatformInfo.h
   Settings.h
   Settings.cpp
+  StatusSink.cpp
+  StatusSink.h
   QSettingsProxy.cpp
   QSettingsProxy.h
   UrlConstants.h
@@ -36,6 +40,11 @@ add_library(common STATIC
 )
 
 target_link_libraries(common PUBLIC Qt6::Core)
+
+if(UNIX AND NOT APPLE)
+  target_sources(common PRIVATE XDGPortalRegistry.h)
+  target_link_libraries(common PUBLIC Qt6::DBus)
+endif()
 
 target_include_directories(common
   PUBLIC

@@ -41,13 +41,9 @@ add_executable(${target} WIN32 MACOSX_BUNDLE
   deskflow-gui.cpp
 )
 
-target_link_libraries(
-  ${target}
-  gui
-  common
-  Qt6::Core
-  Qt6::Widgets
-  Qt6::Network)
+target_link_libraries(${target} gui)
+# the component name used by docs/dev/architecture.md
+add_executable(deskflow-gui ALIAS ${target})
 
 install(
   TARGETS ${target}

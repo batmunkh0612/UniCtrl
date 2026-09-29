@@ -18,6 +18,7 @@
 #include <climits>
 #include <libei.h>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <vector>
 
@@ -85,6 +86,7 @@ public:
   void setOptions(const OptionsList &options) override;
   void setSequenceNumber(std::uint32_t) override;
   bool isPrimary() const override;
+  bool needsInputFilterBeforeEnable() const override;
 
   // Send clipboard event (needed by PortalInputCapture)
   void sendClipboardEvent(EventTypes type, ClipboardID id) const;
@@ -92,7 +94,7 @@ public:
   // Local clipboard cache (used by PortalRemoteDesktop to land selection reads)
   EiClipboard *getClipboardCache() const
   {
-    return m_clipboard;
+    return m_clipboard.get();
   }
 
   // Maximum clipboard size in KB, configured by the server
@@ -119,7 +121,6 @@ private:
   ButtonID mapButtonFromEvdev(ei_event *event) const;
   void onKeyEvent(ei_event *event);
   void onButtonEvent(ei_event *event);
-  void sendWheelEvents(ei_device *device, const int threshold, double dx, double dy, bool is_discrete);
   void onPointerScrollEvent(ei_event *event);
   void onPointerScrollDiscreteEvent(ei_event *event);
   void onMotionEvent(ei_event *event);
@@ -129,6 +130,7 @@ private:
 
   void handleConnectedToEisEvent(const Event &event);
   void handlePortalSessionClosed();
+  void onEisDisconnected();
   void ensureEmulating() const;
   void stopEmulating() const;
   void cancelIdleEmulationTimer() const;
@@ -146,7 +148,7 @@ private:
   IEventQueue *m_events = nullptr;
 
   // keyboard stuff
-  EiKeyState *m_keyState = nullptr;
+  std::unique_ptr<EiKeyState> m_keyState;
 
   KeyID m_lastPressed = kKeyNone;
 
@@ -154,7 +156,7 @@ private:
   std::bitset<NumButtonIDs> m_buttons;
 
   // clipboard stuff
-  EiClipboard *m_clipboard = nullptr;
+  std::unique_ptr<EiClipboard> m_clipboard;
   size_t m_maximumClipboardSize = INT_MAX;
 
   std::vector<ei_device *> m_eiDevices;
@@ -195,9 +197,11 @@ private:
 
   mutable std::mutex m_mutex;
 
-  PortalRemoteDesktop *m_portalRemoteDesktop = nullptr;
-  PortalInputCapture *m_portalInputCapture = nullptr;
-  PortalGlobalShortcuts *m_portalGlobalShortcuts = nullptr;
+  std::unique_ptr<PortalRemoteDesktop> m_portalRemoteDesktop;
+  std::unique_ptr<PortalInputCapture> m_portalInputCapture;
+#ifdef HAVE_LIBPORTAL_SHORTCUTS
+  std::unique_ptr<PortalGlobalShortcuts> m_portalGlobalShortcuts;
+#endif
 
   bool m_activated = false;
 

@@ -13,6 +13,8 @@
 #include "platform/XDGPowerManager.h"
 #include "platform/XWindowsConfig.h"
 
+#include <array>
+#include <memory>
 #include <set>
 #include <vector>
 
@@ -143,6 +145,15 @@ private:
 
   void refreshKeyboard(XEvent *);
 
+  // handleSystemEvent() steps.  the bool ones return true if they consumed the event
+  bool updatePrimaryKeyState(XEvent *, bool &isRepeat);
+  bool filterInputMethodEvent(XEvent *);
+#ifdef HAVE_XI2
+  bool handleRawMotion(XEvent *);
+#endif
+  void handleSelectionEvent(XEvent *);
+  void handleExtensionEvent(XEvent *);
+
   static Bool findKeyEvent(Display *, XEvent *xevent, XPointer arg);
 
 private:
@@ -162,6 +173,11 @@ private:
   using HotKeyMap = std::map<uint32_t, HotKeyList>;
   using HotKeyIDList = std::vector<uint32_t>;
   using HotKeyToIDMap = std::map<HotKeyItem, uint32_t>;
+
+  void grabModifierHotKey(KeyModifierMask mask, unsigned int modifiers, uint32_t id, HotKeyList &, bool &err);
+  void
+  grabKeyHotKey(const std::vector<int> &keycodes, unsigned int modifiers, uint32_t id, HotKeyList &, const bool &err);
+  void grabHotKey(int keycode, unsigned int modifiers, uint32_t id, HotKeyList &, const bool &err);
 
   // true if screen is being used as a primary screen, false otherwise
   bool m_isPrimary;
@@ -187,7 +203,7 @@ private:
   int32_t m_yCursor = 0;
 
   // keyboard stuff
-  XWindowsKeyState *m_keyState = nullptr;
+  std::unique_ptr<XWindowsKeyState> m_keyState;
 
   // hot key stuff
   HotKeyMap m_hotKeys;
@@ -205,19 +221,16 @@ private:
   FilteredKeycodes m_filtered;
 
   // clipboards
-  XWindowsClipboard *m_clipboard[kClipboardEnd];
+  std::array<std::unique_ptr<XWindowsClipboard>, kClipboardEnd> m_clipboard;
   uint32_t m_sequenceNumber = 0;
 
   // screen saver stuff
-  XWindowsScreenSaver *m_screensaver = nullptr;
+  std::unique_ptr<XWindowsScreenSaver> m_screensaver;
   bool m_screensaverNotify = false;
 
   // logical to physical button mapping.  m_buttons[i] gives the
   // physical button for logical button i+1.
   std::vector<unsigned char> m_buttons;
-
-  // true if global auto-repeat was enabled before we turned it off
-  bool m_autoRepeat;
 
   // stuff to workaround xtest being xinerama unaware.  attempting
   // to fake a mouse motion under xinerama may behave strangely,

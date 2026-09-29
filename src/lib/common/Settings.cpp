@@ -14,9 +14,21 @@
 #include <QCoreApplication>
 #include <QFile>
 #include <QFileSystemWatcher>
+#include <QMutexLocker>
 #include <QRect>
 #include <QRegularExpression>
 #include <QStandardPaths>
+
+namespace {
+// The core thread and glib callback threads use Settings alongside the Qt main thread; a QSettings instance is
+// only reentrant, and setSettingsFile() swaps it, so every access to the instances goes through this lock.
+// Recursive because value() and defaultValue() call back into other locked accessors.
+QRecursiveMutex &settingsMutex()
+{
+  static QRecursiveMutex mutex;
+  return mutex;
+}
+} // namespace
 
 Settings *Settings::instance()
 {
@@ -26,6 +38,7 @@ Settings *Settings::instance()
 
 void Settings::setSettingsFile(const QString &settingsFile)
 {
+  QMutexLocker locker(&settingsMutex());
   if (Settings::settingsFile() == settingsFile) {
     qDebug("settings file already set, skipping");
     return;
@@ -49,6 +62,7 @@ void Settings::setSettingsFile(const QString &settingsFile)
 
 void Settings::setStateFile(const QString &stateFile)
 {
+  QMutexLocker locker(&settingsMutex());
   if (instance()->m_stateSettings->fileName() == stateFile) {
     qDebug("state file already set, skipping");
     return;
@@ -63,6 +77,7 @@ void Settings::setStateFile(const QString &stateFile)
 
 void Settings::clearState()
 {
+  QMutexLocker locker(&settingsMutex());
   instance()->m_stateSettings->clear();
   instance()->m_stateSettings->sync();
 }
@@ -282,6 +297,7 @@ void Settings::save(bool emitSaving)
     qWarning().noquote() << "settings not saved, file is read-only:" << Settings::settingsFile();
   if (emitSaving)
     Q_EMIT instance()->serverSettingsChanged();
+  QMutexLocker locker(&settingsMutex());
   instance()->m_settings->sync();
   instance()->m_stateSettings->sync();
 }
@@ -305,6 +321,7 @@ bool Settings::isServerConfigFileReadable()
 
 bool Settings::isWritable()
 {
+  QMutexLocker locker(&settingsMutex());
   return instance()->m_settings->isWritable();
 }
 
@@ -316,6 +333,7 @@ bool Settings::isPortableMode()
 
 QString Settings::settingsFile()
 {
+  QMutexLocker locker(&settingsMutex());
   return QFileInfo(instance()->m_settings->fileName()).absoluteFilePath();
 }
 
@@ -326,6 +344,7 @@ QString Settings::settingsPath()
     return SystemDir;
 #endif
 
+  QMutexLocker locker(&settingsMutex());
   return QFileInfo(instance()->m_settings->fileName()).absolutePath();
 }
 
@@ -351,6 +370,7 @@ QString Settings::logLevelText()
 
 void Settings::setValue(const QString &key, const QVariant &value)
 {
+  QMutexLocker locker(&settingsMutex());
   const bool useState = Settings::m_stateKeys.contains(key) && !instance()->isPortableMode();
   auto settings = useState ? instance()->m_stateSettings : instance()->m_settings;
 
@@ -367,21 +387,16 @@ void Settings::setValue(const QString &key, const QVariant &value)
   }
 
   settings->sync();
+  locker.unlock();
   Q_EMIT instance()->settingsChanged(key);
 }
 
 QVariant Settings::value(const QString &key)
 {
+  QMutexLocker locker(&settingsMutex());
   const bool useState = Settings::m_stateKeys.contains(key) && !instance()->isPortableMode();
   auto settings = useState ? instance()->m_stateSettings : instance()->m_settings;
   return settings->value(key, defaultValue(key));
-}
-
-void Settings::restoreDefaultSettings()
-{
-  for (const auto &key : m_validKeys) {
-    instance()->setValue(key, defaultValue(key));
-  }
 }
 
 QString Settings::portableSettingsFile()
@@ -393,6 +408,7 @@ QString Settings::portableSettingsFile()
 
 void Settings::removeUnknownScreens(const QStringList &knownScreens)
 {
+  QMutexLocker locker(&settingsMutex());
   const QStringList knownGroups = instance()->m_settings->childGroups();
   for (const auto &group : knownGroups) {
     if (m_validGroup.contains(group) || knownScreens.contains(group))
@@ -425,6 +441,7 @@ QVariant Settings::screenDefaults(const QString &key)
 
 QStringList Settings::knownScreens()
 {
+  QMutexLocker locker(&settingsMutex());
   const QStringList knownGroups = instance()->m_settings->childGroups();
   QStringList screens;
   for (const auto &group : knownGroups) {

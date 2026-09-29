@@ -58,3 +58,28 @@ std::string OSXClipboardAnyTextConverter::convertLinefeedToUnix(const std::strin
 
   return copy;
 }
+
+std::string OSXClipboardAnyTextConverter::convertString(
+    const std::string &data, CFStringEncoding fromEncoding, CFStringEncoding toEncoding
+)
+{
+  CFStringRef stringRef = CFStringCreateWithCString(kCFAllocatorDefault, data.c_str(), fromEncoding);
+
+  if (stringRef == nullptr) {
+    return std::string();
+  }
+
+  CFIndex buffSize = 0;
+  CFRange entireString = CFRangeMake(0, CFStringGetLength(stringRef));
+
+  CFStringGetBytes(stringRef, entireString, toEncoding, 0, false, nullptr, 0, &buffSize);
+
+  std::string result(buffSize, '\0');
+  CFStringGetBytes(
+      stringRef, entireString, toEncoding, 0, false, reinterpret_cast<uint8_t *>(result.data()), buffSize, nullptr
+  );
+
+  CFRelease(stringRef);
+
+  return result;
+}

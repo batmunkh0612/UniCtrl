@@ -173,12 +173,12 @@ PortalInputCapture::PortalInputCapture(EiScreen *screen, IEventQueue *events)
       m_portal{xdp_portal_new()}
 {
   // Create clipboard for primary clipboard ID
-  m_clipboard = new EiClipboard(kClipboardClipboard);
+  m_clipboard = std::make_unique<EiClipboard>(kClipboardClipboard);
 
   m_glibMainLoop = g_main_loop_new(nullptr, true);
 
   auto tMethodJob = new TMethodJob<PortalInputCapture>(this, &PortalInputCapture::glibThread);
-  m_glibThread = new Thread(tMethodJob);
+  m_glibThread = std::make_unique<Thread>(tMethodJob);
 
   auto captureCallback = [](gpointer data) { return static_cast<PortalInputCapture *>(data)->initSession(); };
 
@@ -193,7 +193,7 @@ PortalInputCapture::~PortalInputCapture()
   if (m_glibThread) {
     m_glibThread->cancel();
     m_glibThread->wait();
-    m_glibThread = nullptr;
+    m_glibThread.reset();
 
     g_main_loop_unref(m_glibMainLoop);
     m_glibMainLoop = nullptr;
@@ -219,15 +219,13 @@ PortalInputCapture::~PortalInputCapture()
   }
   m_barriers.clear();
   g_object_unref(m_portal);
-
-  delete m_clipboard;
 }
 
 EiClipboard *PortalInputCapture::getClipboard(ClipboardID id) const
 {
   // Currently only supporting primary clipboard
   if (id == kClipboardClipboard) {
-    return m_clipboard;
+    return m_clipboard.get();
   }
   return nullptr;
 }
@@ -250,7 +248,7 @@ void PortalInputCapture::handleSessionClosed(XdpSession *session)
 void PortalInputCapture::claimClipboardOwnership([[maybe_unused]] XdpSession *session) const
 {
 #ifdef HAVE_LIBPORTAL_CLIPBOARD
-  PortalClipboard::claimOwnership(m_clipboard, session);
+  PortalClipboard::claimOwnership(m_clipboard.get(), session);
 #endif
 }
 
@@ -266,7 +264,7 @@ void PortalInputCapture::readClipboardSelection(XdpSession *session) const
     return;
   }
 
-  if (PortalClipboard::readSelectionIntoCache(m_clipboard, session, mimeTypes, maxBytes))
+  if (PortalClipboard::readSelectionIntoCache(m_clipboard.get(), session, mimeTypes, maxBytes))
     m_screen->sendClipboardEvent(EventTypes::ClipboardGrabbed, kClipboardClipboard);
 #else
   (void)session;
@@ -280,7 +278,7 @@ void PortalInputCapture::handleSelectionTransfer(XdpSession *session, const char
     LOG_DEBUG("skipping clipboard selection transfer, clipboard is active");
     return;
   }
-  PortalClipboard::serveSelectionTransfer(m_clipboard, session, mimeType, serial);
+  PortalClipboard::serveSelectionTransfer(m_clipboard.get(), session, mimeType, serial);
 #else
   (void)session;
   (void)mimeType;
@@ -562,8 +560,8 @@ void PortalInputCapture::addBarrier(
 gboolean PortalInputCapture::initSession()
 {
   LOG_DEBUG("setting up input capture session");
-  XdpInputCaptureSession *session;
 #ifdef HAVE_LIBPORTAL_INPUTCAPTURE_RESTORE
+  XdpInputCaptureSession *session;
   g_autoptr(GError) error = nullptr;
 
   m_portalVersion = xdp_portal_get_input_capture_version_sync(

@@ -248,7 +248,7 @@ void ServerConfigDialog::toggleClipboard(bool enabled)
 
 void ServerConfigDialog::setClipboardLimit(int limit)
 {
-  if (m_clipboardSize == limit)
+  if (m_clipboardSize == static_cast<uint>(limit))
     return;
 
   m_clipboardSize = limit;

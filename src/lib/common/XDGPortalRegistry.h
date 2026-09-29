@@ -26,17 +26,17 @@ inline void setAppId()
   if (isSandboxed()) {
     return;
   }
-  auto i = new QDBusInterface(
+  QDBusInterface registry(
       "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.host.portal.Registry",
-      QDBusConnection::sessionBus(), nullptr
+      QDBusConnection::sessionBus()
   );
 
-  if (!i->property("version").toInt()) {
+  if (!registry.property("version").toInt()) {
     qDebug() << "portal registry not found";
     return;
   }
 
-  std::ignore = i->call("Register", kRevFqdnName, QVariantMap{});
+  std::ignore = registry.call("Register", kRevFqdnName, QVariantMap{});
 }
 
 } // namespace deskflow::platform

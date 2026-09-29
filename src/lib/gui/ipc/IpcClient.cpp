@@ -6,6 +6,7 @@
 
 #include "IpcClient.h"
 
+#include "common/IpcUtils.h"
 #include "common/VersionInfo.h"
 
 #include <QDebug>
@@ -70,6 +71,13 @@ void IpcClient::attemptConnection()
   connect(
       m_socket, &QLocalSocket::connected, this,
       [this] {
+        if (!isServerTrusted(*m_socket)) {
+          qWarning().noquote() << QStringLiteral("%1 ipc client refused untrusted server").arg(m_typeName);
+          m_socket->abort();
+          m_state = State::Unconnected;
+          Q_EMIT connectionFailed();
+          return;
+        }
         const auto versionId = QStringLiteral("%1+%2").arg(kVersion, kVersionGitSha);
         m_socket->write(QStringLiteral("hello=%1\n").arg(versionId).toUtf8());
         qDebug().noquote() << QStringLiteral("%1 ipc client sent hello with version: %2").arg(m_typeName, versionId);
@@ -140,11 +148,7 @@ void IpcClient::handleReadyRead()
     data.remove(0, index + 1);
 
     qDebug().noquote() << QStringLiteral("%1 ipc client message: %2").arg(m_typeName, message);
-    const auto parts = message.split('=');
-    if (parts.isEmpty()) {
-      qWarning().noquote() << QStringLiteral("%1 ipc client got invalid message: %2").arg(m_typeName, message);
-      continue;
-    }
+    const auto parts = deskflow::ipc::splitMessage(message);
 
     if (m_state == State::Connecting) {
       handleHandshakeMessage(parts);

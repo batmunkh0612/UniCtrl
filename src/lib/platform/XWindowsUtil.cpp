@@ -11,6 +11,7 @@
 #include "platform/XWindowsUtil.h"
 
 #include <X11/Xatom.h>
+#include <vector>
 
 //
 // XWindowsUtil
@@ -93,10 +94,7 @@ bool XWindowsUtil::getWindowProperty(
   }
 
   if (okay) {
-    LOG(
-        (CLOG_VERBOSE "read property %d on window 0x%08x: bytes=%d", property, window,
-         (data == nullptr) ? 0 : data->size())
-    );
+    LOG_VERBOSE("read property %d on window 0x%08x: bytes=%d", property, window, (data == nullptr) ? 0 : data->size());
     return true;
   } else {
     LOG_VERBOSE("can't read property %d on window 0x%08x", property, window);
@@ -199,10 +197,10 @@ std::string XWindowsUtil::atomToString(Display *display, Atom atom)
 
 std::string XWindowsUtil::atomsToString(Display *display, const Atom *atom, uint32_t num)
 {
-  auto **names = new char *[num];
+  std::vector<char *> names(num);
   bool error = false;
   XWindowsUtil::ErrorLock lock(display, &error);
-  XGetAtomNames(display, const_cast<Atom *>(atom), (int)num, names);
+  XGetAtomNames(display, const_cast<Atom *>(atom), (int)num, names.data());
   std::string msg;
   if (error) {
     for (uint32_t i = 0; i < num; ++i) {
@@ -214,7 +212,6 @@ std::string XWindowsUtil::atomsToString(Display *display, const Atom *atom, uint
       XFree(names[i]);
     }
   }
-  delete[] names;
   if (msg.size() > 2) {
     msg.erase(msg.size() - 2);
   }

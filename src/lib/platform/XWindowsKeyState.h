@@ -10,6 +10,7 @@
 #include "deskflow/KeyState.h"
 #include "platform/XWindowsConfig.h"
 
+#include <array>
 #include <map>
 #include <vector>
 
@@ -33,6 +34,8 @@ class XWindowsKeyState : public KeyState
 {
 public:
   using KeycodeList = std::vector<int>;
+  //! KeySyms of one keycode in the core protocol, one per shift level
+  using LevelKeysyms = std::array<KeySym, 4>;
   inline static const auto s_groupPoll = -1;
   inline static const auto s_groupPollAndSet = -2;
 
@@ -85,6 +88,21 @@ public:
   */
   void mapKeyToKeycodes(KeyID key, KeycodeList &keycodes) const;
 
+  //! Modifiers a core protocol key is sensitive to
+  /*!
+  Returns the modifiers that change what the key with \p keysyms
+  produces.  A key that lists only its lowercase KeySym gets the
+  uppercase one filled into level 1.
+  */
+  static KeyModifierMask sensitivityFromKeysyms(LevelKeysyms &keysyms);
+
+  //! KeyID a core protocol key produces at a shift level
+  /*!
+  Returns \c kKeyNone if there is none.  A modifier key without a
+  KeySym at \p level is assumed to act the same as at level 0 (or 1).
+  */
+  static KeyID levelKeyID(const LevelKeysyms &keysyms, int level, bool isModifier);
+
   //@}
 
   // IKeyState overrides
@@ -99,9 +117,24 @@ protected:
   void fakeKey(const Keystroke &keystroke) override;
 
 private:
+  using NonXKBModifierMap = std::map<KeyCode, unsigned int>;
+
   void init(bool useXKB);
   void updateKeysymMap(deskflow::KeyMap &);
+  std::vector<LevelKeysyms> getLevelKeysyms(int &minKeycode) const;
+  NonXKBModifierMap getModifierButtons();
+  void addLevelEntries(
+      deskflow::KeyMap &, deskflow::KeyMap::KeyItem &, const LevelKeysyms &, KeyCode,
+      const NonXKBModifierMap &modifierButtons
+  );
   void updateKeysymMapXKB(deskflow::KeyMap &);
+  void addGroupEntriesXKB(
+      deskflow::KeyMap &, deskflow::KeyMap::KeyItem &, KeyCode, std::vector<int> &modifierLevel,
+      bool useLastGoodModifiers
+  );
+  void
+  recordModifierXKB(uint32_t modifierBit, uint32_t modifierMask, int level, int group, std::vector<int> &modifierLevel);
+  bool addCaseEntriesXKB(deskflow::KeyMap &, deskflow::KeyMap::KeyItem &, KeySym, KeyCode, bool isDefaultEntry);
   bool hasModifiersXKB() const;
   int getEffectiveGroup(KeyCode, int group) const;
   uint32_t getGroupFromState(unsigned int state) const;
@@ -115,6 +148,8 @@ private:
   static void remapKeyModifiers(KeyID, int32_t, deskflow::KeyMap::KeyItem &, void *);
 
 private:
+  static constexpr int s_numLevels = std::tuple_size_v<LevelKeysyms>;
+
   struct XKBModifierInfo
   {
   public:
@@ -128,7 +163,6 @@ private:
 private:
   using KeyModifierToXMask = std::map<KeyModifierMask, unsigned int>;
   using KeyToKeyCodeMap = std::multimap<KeyID, KeyCode>;
-  using NonXKBModifierMap = std::map<KeyCode, unsigned int>;
   using XKBModifierMap = std::map<uint32_t, XKBModifierInfo>;
 
   Display *m_display;

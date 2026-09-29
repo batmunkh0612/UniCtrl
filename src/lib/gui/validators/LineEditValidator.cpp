@@ -15,12 +15,10 @@
 
 namespace validators {
 
-LineEditValidator::LineEditValidator(QLineEdit *lineEdit, ValidationError *error)
-    : m_pError(error),
-      m_pLineEdit(lineEdit)
+LineEditValidator::LineEditValidator(QLineEdit *lineEdit, ValidationError *error) : m_error(error), m_lineEdit(lineEdit)
 {
 
-  if (!m_pLineEdit) {
+  if (!m_lineEdit) {
     qCritical("validator line edit not set");
   }
 }
@@ -32,7 +30,7 @@ void LineEditValidator::addValidator(std::unique_ptr<IStringValidator> validator
 
 QValidator::State LineEditValidator::validate(QString &input, int &) const
 {
-  if (!m_pLineEdit) {
+  if (!m_lineEdit) {
     qCritical("cannot validate input, no line edit set");
     return Intermediate;
   }
@@ -48,7 +46,7 @@ QValidator::State LineEditValidator::validate(QString &input, int &) const
   const bool isEmpty = errorMessage.isEmpty();
 
   if (isEmpty) {
-    m_pLineEdit->setStyleSheet({});
+    m_lineEdit->setStyleSheet({});
   } else { // The values here are for fusion style
     int radius = 3;
     int padVer = 2;
@@ -66,15 +64,15 @@ QValidator::State LineEditValidator::validate(QString &input, int &) const
       padVer = 1;
       padHor = 1;
     }
-    m_pLineEdit->setStyleSheet(QStringLiteral("border-radius: %1px; padding: %2px %3px; border: %4px solid crimson;")
-                                   .arg(
-                                       QString::number(radius), QString::number(padVer), QString::number(padHor),
-                                       QString::number(borderWidth)
-                                   ));
+    m_lineEdit->setStyleSheet(QStringLiteral("border-radius: %1px; padding: %2px %3px; border: %4px solid crimson;")
+                                  .arg(
+                                      QString::number(radius), QString::number(padVer), QString::number(padHor),
+                                      QString::number(borderWidth)
+                                  ));
   }
 
-  if (m_pError) {
-    m_pError->setMessage(errorMessage);
+  if (m_error) {
+    m_error->setMessage(errorMessage);
   }
 
   return isEmpty ? Acceptable : Intermediate;

@@ -8,8 +8,8 @@
 #include <iterator>
 #include <sstream>
 
+#include "common/StatusSink.h"
 #include <base/Log.h>
-#include <deskflow/ipc/CoreIpc.h>
 #include <openssl/err.h>
 #include <openssl/ssl.h>
 
@@ -100,11 +100,11 @@ void SslLogger::logSecureConnectInfo(const SSL *ssl)
       };
       if (parts.size() > 2) {
         LOG_DEBUG("network encryption protocol: %s", parts[1].c_str());
-        ipcSendToClient("secureSocket", parts[1].c_str());
+        deskflow::reportStatus("secureSocket", parts[1].c_str());
       } else {
         LOG_ERR("could not split cipher for protocol");
         LOG_DEBUG("network encryption protocol: %s", msg);
-        ipcSendToClient("secureSocket", msg);
+        deskflow::reportStatus("secureSocket", msg);
       }
     } else {
       LOG_ERR("could not get secure socket cipher");

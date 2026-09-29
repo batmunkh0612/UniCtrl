@@ -36,7 +36,6 @@ void CoreArgParser::parse()
   auto posArgs = m_parser.positionalArguments();
   if (posArgs.isEmpty()) {
     showHelpText();
-    exit(s_exitSuccess);
   }
 
   const QString mode = posArgs.takeFirst();
@@ -45,7 +44,6 @@ void CoreArgParser::parse()
 
   if ((!m_clientMode && !m_serverMode) || mode.isEmpty()) {
     showHelpText();
-    exit(s_exitSuccess);
   }
 
   if (m_parser.isSet(CoreArgs::configOption)) {
@@ -56,7 +54,7 @@ void CoreArgParser::parse()
 [[noreturn]] void CoreArgParser::showHelpText() const
 {
   QTextStream(stdout) << helpText();
-  exit(s_exitSuccess);
+  exit(s_exitSuccess); // NOLINT(concurrency-mt-unsafe): runs before any thread is started
 }
 
 QString CoreArgParser::helpText() const

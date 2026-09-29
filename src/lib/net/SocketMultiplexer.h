@@ -7,8 +7,10 @@
 
 #pragma once
 
+#include <functional>
 #include <list>
 #include <map>
+#include <memory>
 
 template <class T> class CondVar;
 class Mutex;
@@ -37,6 +39,15 @@ public:
   void addSocket(ISocket *, ISocketMultiplexerJob *);
 
   void removeSocket(ISocket *);
+
+  //! Replace the socket's job with the one \p makeJob returns (nullptr removes it)
+  /*!
+  \p makeJob runs while the job list is locked, so the job it builds
+  cannot be overtaken by one the service thread installs concurrently.
+  It may lock the socket's own mutex, which is always taken after the
+  job list lock.
+  */
+  void updateSocket(ISocket *, const std::function<ISocketMultiplexerJob *()> &makeJob);
 
   //@}
   //! @name accessors
@@ -87,14 +98,14 @@ private:
   void unlockJobList();
 
 private:
-  Mutex *m_mutex = nullptr;
-  Thread *m_thread = nullptr;
+  std::unique_ptr<Mutex> m_mutex;
+  std::unique_ptr<Thread> m_thread;
   bool m_update = false;
-  CondVar<bool> *m_jobsReady = nullptr;
-  CondVar<bool> *m_jobListLock = nullptr;
-  CondVar<bool> *m_jobListLockLocked = nullptr;
-  Thread *m_jobListLocker = nullptr;
-  Thread *m_jobListLockLocker = nullptr;
+  std::unique_ptr<CondVar<bool>> m_jobsReady;
+  std::unique_ptr<CondVar<bool>> m_jobListLock;
+  std::unique_ptr<CondVar<bool>> m_jobListLockLocked;
+  std::unique_ptr<Thread> m_jobListLocker;
+  std::unique_ptr<Thread> m_jobListLockLocker;
 
   SocketJobs m_socketJobs = {};
   SocketJobMap m_socketJobMap = {};

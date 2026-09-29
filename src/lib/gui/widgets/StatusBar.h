@@ -26,7 +26,6 @@ public:
   void setSecurityIconVisible(bool visible);
   void setConnectionInterval(int newInterval);
   bool securityIconVisible() const;
-  void updateSecurityInfo(bool encrypted);
   void setSecurityIcon(bool encrypted);
   void setSecurityLevel(const QString &securityLevel);
   void setBtnFingerprintVisible(bool visible);

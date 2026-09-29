@@ -201,5 +201,5 @@ void ClipboardChunk::send(deskflow::IStream *stream, void *data)
     break;
   }
 
-  ProtocolUtil::writef(stream, kMsgDClipboard, id, sequence, mark, &dataChunk);
+  ProtocolUtil::writef(stream, kMsgDClipboard, id, sequence, mark, dataChunk);
 }

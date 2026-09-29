@@ -11,7 +11,9 @@
 #include "net/SecurityLevel.h"
 #include "server/Config.h"
 
+#include <cstddef>
 #include <deque>
+#include <map>
 #include <memory>
 #include <set>
 
@@ -23,14 +25,20 @@ class ISocketFactory;
 class Server;
 class IEventQueue;
 class IDataSocket;
+class EventQueueTimer;
 
 class ClientListener
 {
 public:
-  // The factories are adopted.
+  // bound what an unauthenticated peer can hold open: sockets still in the TLS handshake
+  // plus clients that have not finished the hello exchange
+  static constexpr std::size_t s_maxPendingClients = 16;
+
+  // The factories are adopted. A socket still in the TLS handshake after
+  // handshakeTimeout seconds is dropped.
   ClientListener(
       const NetworkAddress &, std::unique_ptr<ISocketFactory> socketFactory, IEventQueue *events,
-      SecurityLevel securityLevel
+      SecurityLevel securityLevel, double handshakeTimeout = 10.0
   );
   ClientListener(ClientListener const &) = delete;
   ClientListener(ClientListener &&) = delete;
@@ -71,6 +79,7 @@ private:
   void handleUnknownClient(ClientProxyUnknown *unknownClient);
   void handleClientDisconnected(ClientProxy *client);
 
+  void forgetClientSocket(IDataSocket *socket);
   void removeClientSocket(IDataSocket *socket);
   void cleanupListenSocket();
   void cleanupClientSockets();
@@ -81,9 +90,10 @@ private:
 private:
   using NewClients = std::set<ClientProxyUnknown *>;
   using WaitingClients = std::deque<ClientProxy *>;
-  using ClientSockets = std::set<IDataSocket *>;
+  // sockets still in the TLS handshake, each with its handshake deadline timer
+  using ClientSockets = std::map<IDataSocket *, EventQueueTimer *>;
 
-  IListenSocket *m_listen;
+  std::unique_ptr<IListenSocket> m_listen;
   std::unique_ptr<ISocketFactory> m_socketFactory;
   NewClients m_newClients;
   WaitingClients m_waitingClients;
@@ -92,4 +102,5 @@ private:
   SecurityLevel m_securityLevel;
   ClientSockets m_clientSockets;
   NetworkAddress m_address;
+  double m_handshakeTimeout;
 };

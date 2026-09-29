@@ -15,6 +15,7 @@
 #include "deskflow/ClipboardChunk.h"
 #include "deskflow/DeskflowException.h"
 #include "deskflow/OptionTypes.h"
+#include "deskflow/PacketStreamFilter.h"
 #include "deskflow/ProtocolTypes.h"
 #include "deskflow/ProtocolUtil.h"
 #include "deskflow/StreamChunker.h"
@@ -99,10 +100,12 @@ void ServerProxy::handleData()
 
       case Unknown:
         LOG_ERR("invalid message from server: %c%c%c%c", code[0], code[1], code[2], code[3]);
-        // not possible to determine message boundaries
-        // read the whole stream to discard unkonwn data
-        while (m_stream->read(nullptr, 4))
-          ;
+        if (auto *packets = dynamic_cast<PacketStreamFilter *>(m_stream)) {
+          packets->skipPacketRemainder();
+        } else {
+          while (m_stream->read(nullptr, 4))
+            ;
+        }
         break;
 
       case Disconnect:
@@ -166,9 +169,10 @@ ServerProxy::ConnectionResult ServerProxy::parseHandshakeMessage(const uint8_t *
   }
 
   else if (memcmp(code, kMsgEIncompatible, 4) == 0) {
-    int32_t major;
-    int32_t minor;
-    ProtocolUtil::readf(m_stream, kMsgEIncompatible + 4, &major, &minor);
+    int16_t major = 0;
+    int16_t minor = 0;
+    // the versions are only logged, so a short message still refuses the connection
+    (void)ProtocolUtil::readf(m_stream, kMsgEIncompatible + 4, &major, &minor);
     LOG_ERR("server has incompatible version %d.%d", major, minor);
     requestRefuseConnection(IncompatibleVersion, "server has incompatible version");
     return Disconnect;
@@ -219,96 +223,58 @@ ServerProxy::ConnectionResult ServerProxy::parseMessage(const uint8_t *code)
 
   if (memcmp(code, kMsgDMouseMove, 4) == 0) {
     mouseMove();
-  }
-
-  else if (memcmp(code, kMsgDMouseRelMove, 4) == 0) {
+  } else if (memcmp(code, kMsgDMouseRelMove, 4) == 0) {
     mouseRelativeMove();
-  }
-
-  else if (memcmp(code, kMsgDMouseWheel, 4) == 0) {
+  } else if (memcmp(code, kMsgDMouseWheel, 4) == 0) {
     mouseWheel();
-  }
-
-  else if (memcmp(code, kMsgDKeyDown1_1, 4) == 0) {
+  } else if (memcmp(code, kMsgDKeyDown1_1, 4) == 0) {
     uint16_t id = 0;
     uint16_t mask = 0;
     uint16_t button = 0;
-    ProtocolUtil::readf(m_stream, kMsgDKeyDown1_1 + 4, &id, &mask, &button);
-    LOG_VERBOSE("recv key down id=0x%08x, mask=0x%04x, button=0x%04x", id, mask, button);
+    readMessage(kMsgDKeyDown1_1 + 4, &id, &mask, &button);
+    LOG_VERBOSE("recv key down mask=0x%04x", mask);
 
     keyDown(id, mask, button, "");
-  }
-
-  else if (memcmp(code, kMsgDKeyUp, 4) == 0) {
+  } else if (memcmp(code, kMsgDKeyUp, 4) == 0) {
     keyUp();
-  }
-
-  else if (memcmp(code, kMsgDMouseDown, 4) == 0) {
+  } else if (memcmp(code, kMsgDMouseDown, 4) == 0) {
     mouseDown();
-  }
-
-  else if (memcmp(code, kMsgDMouseUp, 4) == 0) {
+  } else if (memcmp(code, kMsgDMouseUp, 4) == 0) {
     mouseUp();
-  }
-
-  else if (memcmp(code, kMsgDKeyRepeat1_1, 4) == 0) {
+  } else if (memcmp(code, kMsgDKeyRepeat1_1, 4) == 0) {
     uint16_t id = 0;
     uint16_t mask = 0;
     uint16_t count = 0;
     uint16_t button = 0;
-    ProtocolUtil::readf(m_stream, kMsgDKeyRepeat1_1 + 4, &id, &mask, &count, &button);
-    LOG_VERBOSE("recv key repeat id=0x%08x, mask=0x%04x, count=%d, button=0x%04x", id, mask, count, button);
+    readMessage(kMsgDKeyRepeat1_1 + 4, &id, &mask, &count, &button);
+    LOG_VERBOSE("recv key repeat mask=0x%04x, count=%d", mask, count);
 
     keyRepeat(id, mask, count, button, "");
-  }
-
-  else if (memcmp(code, kMsgCKeepAlive, 4) == 0) {
+  } else if (memcmp(code, kMsgCKeepAlive, 4) == 0) {
     // echo keep alives and reset alarm
     ProtocolUtil::writef(m_stream, kMsgCKeepAlive);
     resetKeepAliveAlarm();
-  }
-
-  else if (memcmp(code, kMsgCNoop, 4) == 0) {
+  } else if (memcmp(code, kMsgCNoop, 4) == 0) {
     // accept and discard no-op
-  }
-
-  else if (memcmp(code, kMsgCEnter, 4) == 0) {
+  } else if (memcmp(code, kMsgCEnter, 4) == 0) {
     enter();
-  }
-
-  else if (memcmp(code, kMsgCLeave, 4) == 0) {
+  } else if (memcmp(code, kMsgCLeave, 4) == 0) {
     leave();
-  }
-
-  else if (memcmp(code, kMsgCClipboard, 4) == 0) {
+  } else if (memcmp(code, kMsgCClipboard, 4) == 0) {
     grabClipboard();
-  }
-
-  else if (memcmp(code, kMsgCScreenSaver, 4) == 0) {
+  } else if (memcmp(code, kMsgCScreenSaver, 4) == 0) {
     screensaver();
-  }
-
-  else if (memcmp(code, kMsgQInfo, 4) == 0) {
+  } else if (memcmp(code, kMsgQInfo, 4) == 0) {
     queryInfo();
-  }
-
-  else if (memcmp(code, kMsgCInfoAck, 4) == 0) {
+  } else if (memcmp(code, kMsgCInfoAck, 4) == 0) {
     infoAcknowledgment();
-  }
-
-  else if (memcmp(code, kMsgDClipboard, 4) == 0) {
+  } else if (memcmp(code, kMsgDClipboard, 4) == 0) {
     setClipboard();
-  }
-
-  else if (memcmp(code, kMsgCResetOptions, 4) == 0) {
+  } else if (memcmp(code, kMsgCResetOptions, 4) == 0) {
     resetOptions();
-  }
-
-  else if (memcmp(code, kMsgDSetOptions, 4) == 0) {
+  } else if (memcmp(code, kMsgDSetOptions, 4) == 0) {
     setOptions();
-  }
-
-  else if (memcmp(code, kMsgCClose, 4) == 0) {
+  } else if (memcmp(code, kMsgCClose, 4) == 0) {
     // server wants us to hangup
     LOG_VERBOSE("recv close");
     requestDisconnect(nullptr);
@@ -498,11 +464,11 @@ KeyModifierMask ServerProxy::translateModifierMask(KeyModifierMask mask) const
 void ServerProxy::enter()
 {
   // parse
-  int16_t x;
-  int16_t y;
-  uint16_t mask;
-  uint32_t seqNum;
-  ProtocolUtil::readf(m_stream, kMsgCEnter + 4, &x, &y, &seqNum, &mask);
+  int16_t x = 0;
+  int16_t y = 0;
+  uint16_t mask = 0;
+  uint32_t seqNum = 0;
+  readMessage(kMsgCEnter + 4, &x, &y, &seqNum, &mask);
   LOG_VERBOSE("recv enter, %d,%d %d %04x", x, y, seqNum, mask);
 
   // discard old compressed mouse motion, if any
@@ -560,9 +526,9 @@ void ServerProxy::setClipboard()
 void ServerProxy::grabClipboard()
 {
   // parse
-  ClipboardID id;
-  uint32_t seqNum;
-  ProtocolUtil::readf(m_stream, kMsgCClipboard + 4, &id, &seqNum);
+  ClipboardID id = 0;
+  uint32_t seqNum = 0;
+  readMessage(kMsgCClipboard + 4, &id, &seqNum);
   LOG_DEBUG("recv grab clipboard %d", id);
 
   // validate
@@ -581,7 +547,7 @@ void ServerProxy::keyDown(uint16_t id, uint16_t mask, uint16_t button, const std
   KeyID id2 = translateKey(static_cast<KeyID>(id));
   KeyModifierMask mask2 = translateModifierMask(static_cast<KeyModifierMask>(mask));
   if (id2 != static_cast<KeyID>(id) || mask2 != static_cast<KeyModifierMask>(mask))
-    LOG_VERBOSE("key down translated to id=0x%08x, mask=0x%04x", id2, mask2);
+    LOG_VERBOSE("key down translated to mask=0x%04x", mask2);
 
   m_client->keyDown(id2, mask2, button, lang);
 }
@@ -593,7 +559,7 @@ void ServerProxy::keyRepeat(uint16_t id, uint16_t mask, uint16_t count, uint16_t
   KeyID id2 = translateKey(static_cast<KeyID>(id));
   KeyModifierMask mask2 = translateModifierMask(static_cast<KeyModifierMask>(mask));
   if (id2 != static_cast<KeyID>(id) || mask2 != static_cast<KeyModifierMask>(mask))
-    LOG_VERBOSE("key repeat translated to id=0x%08x, mask=0x%04x", id2, mask2);
+    LOG_VERBOSE("key repeat translated to mask=0x%04x", mask2);
 
   m_client->keyRepeat(id2, mask2, count, button, lang);
 }
@@ -604,17 +570,17 @@ void ServerProxy::keyUp()
   flushCompressedMouse();
 
   // parse
-  uint16_t id;
-  uint16_t mask;
-  uint16_t button;
-  ProtocolUtil::readf(m_stream, kMsgDKeyUp + 4, &id, &mask, &button);
-  LOG_VERBOSE("recv key up id=0x%08x, mask=0x%04x, button=0x%04x", id, mask, button);
+  uint16_t id = 0;
+  uint16_t mask = 0;
+  uint16_t button = 0;
+  readMessage(kMsgDKeyUp + 4, &id, &mask, &button);
+  LOG_VERBOSE("recv key up mask=0x%04x", mask);
 
   // translate
   KeyID id2 = translateKey(static_cast<KeyID>(id));
   KeyModifierMask mask2 = translateModifierMask(static_cast<KeyModifierMask>(mask));
   if (id2 != static_cast<KeyID>(id) || mask2 != static_cast<KeyModifierMask>(mask))
-    LOG_VERBOSE("key up translated to id=0x%08x, mask=0x%04x", id2, mask2);
+    LOG_VERBOSE("key up translated to mask=0x%04x", mask2);
 
   // forward
   m_client->keyUp(id2, mask2, button);
@@ -626,8 +592,8 @@ void ServerProxy::mouseDown()
   flushCompressedMouse();
 
   // parse
-  int8_t id;
-  ProtocolUtil::readf(m_stream, kMsgDMouseDown + 4, &id);
+  int8_t id = 0;
+  readMessage(kMsgDMouseDown + 4, &id);
   LOG_VERBOSE("recv mouse down id=%d", id);
 
   // forward
@@ -640,8 +606,8 @@ void ServerProxy::mouseUp()
   flushCompressedMouse();
 
   // parse
-  int8_t id;
-  ProtocolUtil::readf(m_stream, kMsgDMouseUp + 4, &id);
+  int8_t id = 0;
+  readMessage(kMsgDMouseUp + 4, &id);
   LOG_VERBOSE("recv mouse up id=%d", id);
 
   // forward
@@ -652,9 +618,9 @@ void ServerProxy::mouseMove()
 {
   // parse
   bool ignore;
-  int16_t x;
-  int16_t y;
-  ProtocolUtil::readf(m_stream, kMsgDMouseMove + 4, &x, &y);
+  int16_t x = 0;
+  int16_t y = 0;
+  readMessage(kMsgDMouseMove + 4, &x, &y);
 
   // note if we should ignore the move
   ignore = m_ignoreMouse;
@@ -685,9 +651,9 @@ void ServerProxy::mouseRelativeMove()
 {
   // parse
   bool ignore;
-  int16_t dx;
-  int16_t dy;
-  ProtocolUtil::readf(m_stream, kMsgDMouseRelMove + 4, &dx, &dy);
+  int16_t dx = 0;
+  int16_t dy = 0;
+  readMessage(kMsgDMouseRelMove + 4, &dx, &dy);
 
   // note if we should ignore the move
   ignore = m_ignoreMouse;
@@ -717,9 +683,9 @@ void ServerProxy::mouseWheel()
   flushCompressedMouse();
 
   // parse
-  int16_t xDelta;
-  int16_t yDelta;
-  ProtocolUtil::readf(m_stream, kMsgDMouseWheel + 4, &xDelta, &yDelta);
+  int16_t xDelta = 0;
+  int16_t yDelta = 0;
+  readMessage(kMsgDMouseWheel + 4, &xDelta, &yDelta);
   LOG_VERBOSE("recv mouse wheel %+d,%+d", xDelta, yDelta);
 
   // forward
@@ -729,8 +695,8 @@ void ServerProxy::mouseWheel()
 void ServerProxy::screensaver()
 {
   // parse
-  int8_t on;
-  ProtocolUtil::readf(m_stream, kMsgCScreenSaver + 4, &on);
+  int8_t on = 0;
+  readMessage(kMsgCScreenSaver + 4, &on);
   LOG_VERBOSE("recv screen saver on=%d", on);
 
   // forward
@@ -758,7 +724,7 @@ void ServerProxy::setOptions()
 {
   // parse
   OptionsList options;
-  ProtocolUtil::readf(m_stream, kMsgDSetOptions + 4, &options);
+  readMessage(kMsgDSetOptions + 4, &options);
   LOG_VERBOSE("recv set options size=%d", options.size());
 
   if (options.size() % 2 != 0) {

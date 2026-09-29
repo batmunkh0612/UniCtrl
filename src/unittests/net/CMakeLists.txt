@@ -8,7 +8,7 @@ endif()
 create_test(
   NAME SecureUtilsTests
   DEPENDS net
-  LIBS base arch mt io ${extra_libs}
+  LIBS base arch io ${extra_libs}
   SOURCE SecureUtilsTests.cpp
   WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/net"
 )
@@ -16,7 +16,7 @@ create_test(
 create_test(
   NAME FingerprintTests
   DEPENDS net
-  LIBS base arch mt io ${extra_libs}
+  LIBS base arch io ${extra_libs}
   SOURCE FingerprintTests.cpp
   WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/net"
 )
@@ -24,9 +24,31 @@ create_test(
 create_test(
   NAME FingerprintDatabaseTests
   DEPENDS net
-  LIBS base arch mt io ${extra_libs}
+  LIBS base arch io ${extra_libs}
   SOURCE FingerprintDatabaseTests.cpp
   WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/net"
 )
 
+create_test(
+  NAME SocketTests
+  DEPENDS net
+  LIBS base arch io ${extra_libs}
+  SOURCE SocketTests.cpp
+  WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/net"
+)
 
+create_test(
+  NAME TCPListenSocketTests
+  DEPENDS net
+  LIBS base arch io ${extra_libs}
+  SOURCE TCPListenSocketTests.cpp
+  WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/net"
+)
+
+create_test(
+  NAME SecureSocketTests
+  DEPENDS net
+  LIBS base arch io ${extra_libs}
+  SOURCE SecureSocketTests.cpp
+  WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/net"
+)

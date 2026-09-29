@@ -7,24 +7,42 @@
 #include "CoreIpcServer.h"
 
 #include "base/Log.h"
-#include "common/Constants.h"
+#include "common/IpcUtils.h"
 
 #include <QLocalSocket>
 
+#if defined(Q_OS_WIN)
+#define WIN32_LEAN_AND_MEAN
+#include <Windows.h>
+#endif
+
 namespace deskflow::core::ipc {
 
-static CoreIpcServer *s_instance = nullptr;
+#if defined(Q_OS_WIN)
+// An elevated core runs as SYSTEM while the GUI does not, so the pipe stays open and callers are checked instead.
+const auto kSocketOptions = QLocalServer::WorldAccessOption;
+#else
+const auto kSocketOptions = QLocalServer::UserAccessOption;
+#endif
 
-CoreIpcServer::CoreIpcServer(QObject *parent) : IpcServer(parent, kCoreIpcName, QStringLiteral("core"))
+CoreIpcServer::CoreIpcServer(QObject *parent)
+    : IpcServer(parent, deskflow::ipc::coreServerName(), QStringLiteral("core"), kSocketOptions)
 {
-  assert(s_instance == nullptr);
-  s_instance = this;
+  setStatusSink(this);
 }
 
-CoreIpcServer &CoreIpcServer::instance()
+CoreIpcServer::~CoreIpcServer()
 {
-  assert(s_instance != nullptr);
-  return *s_instance;
+  if (statusSink() == this) {
+    setStatusSink(nullptr);
+  }
+}
+
+void CoreIpcServer::sendStatus(const QString &command, const QString &args)
+{
+  // Queued because callers may not be on the main thread,
+  // and QLocalSocket can only be written to from its owning thread.
+  QMetaObject::invokeMethod(this, [this, command, args] { broadcastCommand(command, args); }, Qt::QueuedConnection);
 }
 
 void CoreIpcServer::processCommand(QLocalSocket *clientSocket, const QString &command, const QStringList &parts)
@@ -39,5 +57,22 @@ void CoreIpcServer::processCommand(QLocalSocket *clientSocket, const QString &co
   }
   LOG_WARN("core ipc server got unknown command: %s", command.toUtf8().constData());
 }
+
+#if defined(Q_OS_WIN)
+bool CoreIpcServer::isClientAllowed(QLocalSocket *clientSocket)
+{
+  const auto client = pipeClient(clientSocket);
+  DWORD sessionId = 0;
+  if (!client || !ProcessIdToSessionId(GetCurrentProcessId(), &sessionId)) {
+    return false;
+  }
+
+  if (!client->isAdmin && client->sessionId != sessionId) {
+    LOG_WARN("core ipc server refused non-admin client from session %u", client->sessionId);
+    return false;
+  }
+  return true;
+}
+#endif
 
 } // namespace deskflow::core::ipc

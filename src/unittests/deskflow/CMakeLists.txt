@@ -2,12 +2,12 @@
 # SPDX-License-Identifier: MIT
 
 if(WIN32)
-  set(extra_libs platform version)
+  set(extra_libs version)
 endif()
 
 create_test(
   NAME ClipboardTests
-  DEPENDS app
+  DEPENDS domain
   LIBS arch base io ${extra_libs}
   SOURCE ClipboardTests.cpp
   WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/deskflow"
@@ -15,15 +15,23 @@ create_test(
 
 create_test(
   NAME ClipboardChunksTests
-  DEPENDS app
+  DEPENDS domain
   LIBS arch base io ${extra_libs}
   SOURCE ClipboardChunksTests.cpp
   WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/deskflow"
 )
 
 create_test(
+  NAME ProtocolUtilTests
+  DEPENDS domain
+  LIBS arch base io ${extra_libs}
+  SOURCE ProtocolUtilTests.cpp
+  WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/deskflow"
+)
+
+create_test(
   NAME IKeyStateTests
-  DEPENDS app
+  DEPENDS domain
   LIBS arch base ${extra_libs}
   SOURCE IKeyStateTests.cpp
   WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/deskflow"
@@ -31,7 +39,7 @@ create_test(
 
 create_test(
   NAME KeyMapTests
-  DEPENDS app
+  DEPENDS domain
   LIBS arch base ${extra_libs}
   SOURCE KeyMapTests.cpp
   WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/deskflow"
@@ -39,15 +47,39 @@ create_test(
 
 create_test(
   NAME KeyStateTests
-  DEPENDS app
-  LIBS arch base mt ${extra_libs}
+  DEPENDS domain
+  LIBS arch base ${extra_libs}
   SOURCE KeyStateTests.cpp
   WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/deskflow"
 )
 
 create_test(
-  NAME KeyboardLayoutManagerTests
+  NAME IpcServerTests
   DEPENDS app
+  LIBS arch base ${extra_libs}
+  SOURCE IpcServerTests.cpp
+  WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/deskflow"
+)
+
+create_test(
+  NAME ScreenCommandTests
+  DEPENDS app
+  LIBS arch base ${extra_libs}
+  SOURCE ScreenCommandTests.cpp
+  WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/deskflow"
+)
+
+create_test(
+  NAME PlatformScreenTests
+  DEPENDS domain
+  LIBS arch base ${extra_libs}
+  SOURCE PlatformScreenTests.cpp
+  WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/deskflow"
+)
+
+create_test(
+  NAME KeyboardLayoutManagerTests
+  DEPENDS domain
   LIBS arch base ${extra_libs}
   SOURCE KeyboardLayoutManagerTests.cpp
   WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/deskflow"
@@ -56,7 +88,7 @@ create_test(
 if(BUILD_X11_SUPPORT)
   create_test(
     NAME XkbLayoutParserTests
-    DEPENDS app
+    DEPENDS domain
     LIBS arch base ${extra_libs}
     SOURCE XkbLayoutParserTests.cpp
     WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/deskflow"

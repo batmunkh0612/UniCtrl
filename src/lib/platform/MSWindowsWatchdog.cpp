@@ -22,8 +22,11 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
+#include <sddl.h>
 #include <shlobj.h>
 #include <tchar.h>
+
+#include <vector>
 
 #include <QStringDecoder>
 
@@ -60,6 +63,21 @@ HANDLE openProcessForKill(const PROCESSENTRY32 &entry)
   }
 
   return handle;
+}
+
+static std::wstring tokenUserSid(HANDLE token)
+{
+  DWORD size = 0;
+  GetTokenInformation(token, TokenUser, nullptr, 0, &size);
+  std::vector<BYTE> buffer(size);
+  LPWSTR sid = nullptr;
+  if (size == 0 || !GetTokenInformation(token, TokenUser, buffer.data(), size, &size) ||
+      !ConvertSidToStringSidW(reinterpret_cast<const TOKEN_USER *>(buffer.data())->User.Sid, &sid)) {
+    return {};
+  }
+  std::wstring result(sid);
+  LocalFree(sid);
+  return result;
 }
 
 //
@@ -201,7 +219,7 @@ void MSWindowsWatchdog::mainLoop(const void *)
       try {
         startProcess();
         m_startFailures = 0;
-        m_processState = Running;
+        m_processState = m_command.empty() ? Idle : Running;
       } catch (std::exception &e) { // NOSONAR - Catching all exceptions
         m_processState = handleStartError(e.what());
       } catch (...) { // NOSONAR - Catching remaining exceptions
@@ -287,6 +305,16 @@ void MSWindowsWatchdog::startProcess()
     ZeroMemory(&sa, sizeof(SECURITY_ATTRIBUTES));
     HANDLE userToken = getUserToken(&sa, m_elevateProcess);
 
+    // A config set by a non-admin must never run as anyone else, e.g. after a user switch or logoff.
+    if (!m_ownerSid.empty() && tokenUserSid(userToken) != m_ownerSid) {
+      LOG_WARN("not starting core: console user is not the non-admin user who configured it");
+      CloseHandle(userToken);
+      m_process.reset();
+      m_command.clear();
+      m_ownerSid.clear();
+      return;
+    }
+
     // set UIAccess to fix Windows 8 GUI interaction
     DWORD uiAccess = 1;
     SetTokenInformation(userToken, TokenUIAccess, &uiAccess, sizeof(DWORD));
@@ -314,13 +342,13 @@ void MSWindowsWatchdog::startProcess()
 
     LOG_DEBUG("started core process from watchdog");
     LOG_VERBOSE(
-        "process info, session=%i, elevated=%s, command: %s", //
+        "process info, session=%i, elevated=%s, command: %ls", //
         m_session.getActiveSessionId(), m_elevateProcess ? "yes" : "no", m_command.c_str()
     );
   }
 }
 
-void MSWindowsWatchdog::setProcessConfig(const std::string_view &command, bool elevate)
+void MSWindowsWatchdog::setProcessConfig(const std::string_view &command, bool elevate, const std::wstring &ownerSid)
 {
   LOG_VERBOSE("locking process state mutex for watchdog config change");
   std::scoped_lock lock{m_processStateMutex};
@@ -328,6 +356,7 @@ void MSWindowsWatchdog::setProcessConfig(const std::string_view &command, bool e
   LOG_DEBUG("setting watchdog process config");
   m_command = std::wstring(command.begin(), command.end());
   m_elevateProcess = elevate;
+  m_ownerSid = ownerSid;
 
   if (m_command.empty()) {
     LOG_DEBUG("command cleared, queueing process stop");

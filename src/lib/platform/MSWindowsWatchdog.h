@@ -47,8 +47,9 @@ public:
 
   /**
    * @brief Set the command to run and whether to elevate the process.
+   * @param ownerSid If set, the process only ever starts as this user.
    */
-  void setProcessConfig(const std::string_view &command, bool elevate);
+  void setProcessConfig(const std::string_view &command, bool elevate, const std::wstring &ownerSid = {});
 
   /**
    * @brief Stop the main loop and output loop threads.
@@ -145,6 +146,7 @@ private:
   std::optional<double> m_nextStartTime = std::nullopt;
   ProcessState m_processState = ProcessState::Idle;
   std::wstring m_command = {};
+  std::wstring m_ownerSid = {};
   SendSas m_sendSasFunc = nullptr;
   std::mutex m_processStateMutex;
 };

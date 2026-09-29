@@ -154,10 +154,10 @@ private:
   QString trustedFingerprintDatabase() const;
 
   /**
-   * @brief generateCertificate Generate a new certificate
-   * @return true when successful
+   * @brief updateFingerprint Refresh m_fingerprint from the local certificate, generating it when needed
+   * @param replaceInvalidCert also regenerate an existing certificate that is not valid for the current settings
    */
-  bool generateCertificate();
+  void updateFingerprint(bool replaceInvalidCert);
 
   Fingerprint m_fingerprint;
 

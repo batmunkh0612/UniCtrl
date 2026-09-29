@@ -14,11 +14,9 @@
 #include "base/IEventQueue.h"
 #include "base/Log.h"
 #include "base/TMethodJob.h"
-#include "client/Client.h"
 #include "common/Constants.h"
 #include "common/Settings.h"
 #include "deskflow/App.h"
-#include "deskflow/ClientApp.h"
 #include "deskflow/Clipboard.h"
 #include "deskflow/KeyMap.h"
 #include "deskflow/ScreenException.h"
@@ -47,29 +45,6 @@
 #define COMPILE_MULTIMON_STUBS
 #include <multimon.h>
 #pragma warning(pop)
-#endif
-
-// X button stuff
-#if !defined(WM_XBUTTONDOWN)
-#define WM_XBUTTONDOWN 0x020B
-#define WM_XBUTTONUP 0x020C
-#define WM_XBUTTONDBLCLK 0x020D
-#define WM_NCXBUTTONDOWN 0x00AB
-#define WM_NCXBUTTONUP 0x00AC
-#define WM_NCXBUTTONDBLCLK 0x00AD
-#define MOUSEEVENTF_XDOWN 0x0080
-#define MOUSEEVENTF_XUP 0x0100
-#define XBUTTON1 0x0001
-#define XBUTTON2 0x0002
-#endif
-#if !defined(VK_XBUTTON1)
-#define VK_XBUTTON1 0x05
-#define VK_XBUTTON2 0x06
-#endif
-
-// WM_POWERBROADCAST stuff
-#if !defined(PBT_APMRESUMEAUTOMATIC)
-#define PBT_APMRESUMEAUTOMATIC 0x0012
 #endif
 
 //
@@ -743,30 +718,6 @@ void MSWindowsScreen::fakeAllKeysUp()
 {
   PlatformScreen::fakeAllKeysUp();
   updateMouseKeys();
-}
-
-HCURSOR
-MSWindowsScreen::createBlankCursor() const
-{
-  // create a transparent cursor
-  int cw = GetSystemMetrics(SM_CXCURSOR);
-  int ch = GetSystemMetrics(SM_CYCURSOR);
-
-  uint8_t *cursorAND = new uint8_t[ch * ((cw + 31) >> 2)];
-  uint8_t *cursorXOR = new uint8_t[ch * ((cw + 31) >> 2)];
-  memset(cursorAND, 0xff, ch * ((cw + 31) >> 2));
-  memset(cursorXOR, 0x00, ch * ((cw + 31) >> 2));
-  HCURSOR c = CreateCursor(s_windowInstance, 0, 0, cw, ch, cursorAND, cursorXOR);
-  delete[] cursorXOR;
-  delete[] cursorAND;
-  return c;
-}
-
-void MSWindowsScreen::destroyCursor(HCURSOR cursor) const
-{
-  if (cursor != nullptr) {
-    DestroyCursor(cursor);
-  }
 }
 
 ATOM MSWindowsScreen::createWindowClass() const

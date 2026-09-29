@@ -62,9 +62,8 @@ SettingsDialog::SettingsDialog(QWidget *parent, const ServerConfig &serverConfig
   // Populate the list of IP addresses
   const auto validAddresses = NetworkMonitor::validAddresses();
   for (const auto &address : validAddresses) {
-    QString ipString = address;
-    if (ui->comboInterface->findText(ipString) == -1) {
-      ui->comboInterface->addItem(ipString, ipString);
+    if (ui->comboInterface->findText(address) == -1) {
+      ui->comboInterface->addItem(address, address);
     }
   }
 

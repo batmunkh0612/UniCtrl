@@ -11,6 +11,7 @@
 #include "arch/ArchException.h"
 #include "base/IEventQueue.h"
 #include "base/Log.h"
+#include "base/Stopwatch.h"
 #include "mt/Lock.h"
 #include "net/NetworkAddress.h"
 #include "net/SocketException.h"
@@ -19,8 +20,22 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 
 static const std::size_t s_maxInputBufferSize = 1024 * 1024;
+static const double s_flushTimeout = 2.0;
+
+namespace {
+void closeSocketQuietly(ArchSocket socket)
+{
+  try {
+    ARCH->closeSocket(socket);
+  } catch (const ArchNetworkException &e) {
+    // ignore, there's not much we can do
+    LOG_WARN("error closing socket: %s", e.what());
+  }
+}
+} // namespace
 
 //
 // TCPSocket
@@ -40,7 +55,12 @@ TCPSocket::TCPSocket(IEventQueue *events, SocketMultiplexer *socketMultiplexer, 
 
   LOG_DEBUG("opening new socket: %08X", m_socket);
 
-  init();
+  try {
+    init();
+  } catch (const SocketCreateException &) {
+    closeSocketQuietly(m_socket);
+    throw;
+  }
 }
 
 TCPSocket::TCPSocket(IEventQueue *events, SocketMultiplexer *socketMultiplexer, ArchSocket socket)
@@ -57,7 +77,6 @@ TCPSocket::TCPSocket(IEventQueue *events, SocketMultiplexer *socketMultiplexer, 
   // socket starts in connected state
   init();
   onConnected();
-  setJob(newJob());
 }
 
 TCPSocket::~TCPSocket()
@@ -98,14 +117,7 @@ void TCPSocket::close()
 
   // close the socket
   if (m_socket != nullptr) {
-    ArchSocket socket = m_socket;
-    m_socket = nullptr;
-    try {
-      ARCH->closeSocket(socket);
-    } catch (const ArchNetworkException &e) {
-      // ignore, there's not much we can do
-      LOG_WARN("error closing socket: %s", e.what());
-    }
+    closeSocketQuietly(std::exchange(m_socket, nullptr));
   }
 }
 
@@ -162,15 +174,20 @@ void TCPSocket::write(const void *buffer, uint32_t n)
 
   // make sure we're waiting to write
   if (wasEmpty) {
-    setJob(newJob());
+    refreshJob();
   }
 }
 
 void TCPSocket::flush()
 {
+  // bounded so a peer that stops reading cannot hang the caller (e.g. the event thread on shutdown)
   Lock lock(&m_mutex);
+  Stopwatch timer;
   while (m_flushed == false) {
-    m_flushed.wait();
+    if (!m_flushed.wait(timer, s_flushTimeout)) {
+      LOG_WARN("timed out flushing socket: %08X", m_socket);
+      return;
+    }
   }
 }
 
@@ -196,7 +213,7 @@ void TCPSocket::shutdownInput()
     }
   }
   if (useNewJob) {
-    setJob(newJob());
+    refreshJob();
   }
 }
 
@@ -222,7 +239,7 @@ void TCPSocket::shutdownOutput()
     }
   }
   if (useNewJob) {
-    setJob(newJob());
+    refreshJob();
   }
 }
 
@@ -268,7 +285,7 @@ void TCPSocket::connect(const NetworkAddress &addr)
       throw SocketConnectException(e.what());
     }
   }
-  setJob(newJob());
+  refreshJob();
 }
 
 void TCPSocket::init()
@@ -287,13 +304,6 @@ void TCPSocket::init()
     // turn on keep-alive to avoid dead connections from lingering indefinitely
     ARCH->setKeepAliveOnSocket(m_socket, true);
   } catch (const ArchNetworkException &e) {
-    try {
-      ARCH->closeSocket(m_socket);
-      m_socket = nullptr;
-    } catch (const ArchNetworkException &e) {
-      // ignore, there's not much we can do
-      LOG_WARN("error closing socket: %s", e.what());
-    }
     throw SocketCreateException(e.what());
   }
 }
@@ -368,6 +378,21 @@ void TCPSocket::setJob(ISocketMultiplexerJob *job)
   }
 }
 
+void TCPSocket::refreshJob()
+{
+  updateJob([this] { return newJob(); });
+}
+
+void TCPSocket::updateJob(const std::function<ISocketMultiplexerJob *()> &makeJob)
+{
+  // the multiplexer holds its job list while servicing us, so m_mutex must
+  // only be taken inside it (job list -> m_mutex), never the other way round
+  m_socketMultiplexer->updateSocket(this, [this, &makeJob] {
+    Lock lock(&m_mutex);
+    return makeJob();
+  });
+}
+
 ISocketMultiplexerJob *TCPSocket::newJob()
 {
   // note -- must have m_mutex locked on entry
@@ -395,9 +420,7 @@ ISocketMultiplexerJob *TCPSocket::newJob()
 void TCPSocket::sendConnectionFailedEvent(const char *msg)
 {
   auto *info = new ConnectionFailedInfo(msg);
-  m_events->addEvent(
-      Event(EventTypes::DataSocketConnectionFailed, getEventTarget(), info, Event::EventFlags::DontFreeData)
-  );
+  m_events->addEvent(Event(EventTypes::DataSocketConnectionFailed, getEventTarget(), info));
 }
 
 void TCPSocket::sendEvent(EventTypes type)

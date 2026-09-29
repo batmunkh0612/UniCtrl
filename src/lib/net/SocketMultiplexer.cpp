@@ -24,10 +24,10 @@
 //
 
 SocketMultiplexer::SocketMultiplexer()
-    : m_mutex(new Mutex),
-      m_jobsReady(new CondVar<bool>(m_mutex, false)),
-      m_jobListLock(new CondVar<bool>(m_mutex, false)),
-      m_jobListLockLocked(new CondVar<bool>(m_mutex, false))
+    : m_mutex(std::make_unique<Mutex>()),
+      m_jobsReady(std::make_unique<CondVar<bool>>(m_mutex.get(), false)),
+      m_jobListLock(std::make_unique<CondVar<bool>>(m_mutex.get(), false)),
+      m_jobListLockLocked(std::make_unique<CondVar<bool>>(m_mutex.get(), false))
 {
   // this pointer just has to be unique and not nullptr.  it will
   // never be dereferenced.  it's used to identify cursor nodes
@@ -36,8 +36,7 @@ SocketMultiplexer::SocketMultiplexer()
   m_cursorMark = reinterpret_cast<ISocketMultiplexerJob *>(this);
 
   // start thread
-  auto tMethodJob = new TMethodJob<SocketMultiplexer>(this, &SocketMultiplexer::serviceThread);
-  m_thread = new Thread(tMethodJob);
+  m_thread = std::make_unique<Thread>(new TMethodJob<SocketMultiplexer>(this, &SocketMultiplexer::serviceThread));
 }
 
 SocketMultiplexer::~SocketMultiplexer()
@@ -45,13 +44,6 @@ SocketMultiplexer::~SocketMultiplexer()
   m_thread->cancel();
   m_thread->unblockPollSocket();
   m_thread->wait();
-  delete m_thread;
-  delete m_jobsReady;
-  delete m_jobListLock;
-  delete m_jobListLockLocked;
-  delete m_jobListLocker;
-  delete m_jobListLockLocker;
-  delete m_mutex;
 
   // clean up jobs
   for (auto i = m_socketJobMap.begin(); i != m_socketJobMap.end(); ++i) {
@@ -61,39 +53,16 @@ SocketMultiplexer::~SocketMultiplexer()
 
 void SocketMultiplexer::addSocket(ISocket *socket, ISocketMultiplexerJob *job)
 {
-  assert(socket != nullptr);
   assert(job != nullptr);
-
-  // prevent other threads from locking the job list
-  lockJobListLock();
-
-  // break thread out of poll
-  m_thread->unblockPollSocket();
-
-  // lock the job list
-  lockJobList();
-
-  // insert/replace job
-  if (SocketJobMap::iterator i = m_socketJobMap.find(socket); i == m_socketJobMap.end()) {
-    // we *must* put the job at the end so the order of jobs in
-    // the list continue to match the order of jobs in pfds in
-    // serviceThread().
-    JobCursor j = m_socketJobs.insert(m_socketJobs.end(), job);
-    m_update = true;
-    m_socketJobMap.try_emplace(socket, j);
-  } else {
-    if (JobCursor j = i->second; *j != job) {
-      delete *j;
-      *j = job;
-    }
-    m_update = true;
-  }
-
-  // unlock the job list
-  unlockJobList();
+  updateSocket(socket, [job] { return job; });
 }
 
 void SocketMultiplexer::removeSocket(ISocket *socket)
+{
+  updateSocket(socket, [] { return nullptr; });
+}
+
+void SocketMultiplexer::updateSocket(ISocket *socket, const std::function<ISocketMultiplexerJob *()> &makeJob)
 {
   assert(socket != nullptr);
 
@@ -106,12 +75,22 @@ void SocketMultiplexer::removeSocket(ISocket *socket)
   // lock the job list
   lockJobList();
 
-  // remove job.  rather than removing it from the map we put nullptr
-  // in the list instead so the order of jobs in the list continues
-  // to match the order of jobs in pfds in serviceThread().
-  if (SocketJobMap::iterator i = m_socketJobMap.find(socket); i != m_socketJobMap.end() && (*(i->second) != nullptr)) {
-    delete *(i->second);
-    *(i->second) = nullptr;
+  // built while the job list is locked so the service thread cannot
+  // install a newer job for this socket in between
+  ISocketMultiplexerJob *job = makeJob();
+
+  // a removed job is replaced with nullptr rather than erased so the
+  // order of jobs in the list continues to match the order of jobs in
+  // pfds in serviceThread().  new jobs *must* go at the end for the
+  // same reason.
+  if (SocketJobMap::iterator i = m_socketJobMap.find(socket); i == m_socketJobMap.end()) {
+    if (job != nullptr) {
+      m_socketJobMap.try_emplace(socket, m_socketJobs.insert(m_socketJobs.end(), job));
+      m_update = true;
+    }
+  } else if (JobCursor j = i->second; *j != job) {
+    delete *j;
+    *j = job;
     m_update = true;
   }
 
@@ -130,7 +109,7 @@ void SocketMultiplexer::removeSocket(ISocket *socket)
 
     // wait until there are jobs to handle
     {
-      Lock lock(m_mutex);
+      Lock lock(m_mutex.get());
       while (!(bool)*m_jobsReady) {
         m_jobsReady->wait();
       }
@@ -198,7 +177,7 @@ void SocketMultiplexer::removeSocket(ISocket *socket)
 
           // save job, if different
           if (ISocketMultiplexerJob *newJob = job->run(read, write, error); newJob != job) {
-            Lock lock(m_mutex);
+            Lock lock(m_mutex.get());
             delete job;
             *jobCursor = newJob;
             m_update = true;
@@ -230,13 +209,13 @@ void SocketMultiplexer::removeSocket(ISocket *socket)
 
 SocketMultiplexer::JobCursor SocketMultiplexer::newCursor()
 {
-  Lock lock(m_mutex);
+  Lock lock(m_mutex.get());
   return m_socketJobs.insert(m_socketJobs.begin(), m_cursorMark);
 }
 
 SocketMultiplexer::JobCursor SocketMultiplexer::nextCursor(JobCursor cursor)
 {
-  Lock lock(m_mutex);
+  Lock lock(m_mutex.get());
   auto j = m_socketJobs.end();
   JobCursor i = cursor;
   while (++i != m_socketJobs.end()) {
@@ -254,13 +233,13 @@ SocketMultiplexer::JobCursor SocketMultiplexer::nextCursor(JobCursor cursor)
 
 void SocketMultiplexer::deleteCursor(JobCursor cursor)
 {
-  Lock lock(m_mutex);
+  Lock lock(m_mutex.get());
   m_socketJobs.erase(cursor);
 }
 
 void SocketMultiplexer::lockJobListLock()
 {
-  Lock lock(m_mutex);
+  Lock lock(m_mutex.get());
 
   // wait for the lock on the lock
   while (*m_jobListLockLocked) {
@@ -269,12 +248,12 @@ void SocketMultiplexer::lockJobListLock()
 
   // take ownership of the lock on the lock
   *m_jobListLockLocked = true;
-  m_jobListLockLocker = new Thread(Thread::getCurrentThread());
+  m_jobListLockLocker = std::make_unique<Thread>(Thread::getCurrentThread());
 }
 
 void SocketMultiplexer::lockJobList()
 {
-  Lock lock(m_mutex);
+  Lock lock(m_mutex.get());
 
   // make sure we're the one that called lockJobListLock()
   assert(*m_jobListLockLocker == Thread::getCurrentThread());
@@ -286,8 +265,7 @@ void SocketMultiplexer::lockJobList()
 
   // take ownership of the lock
   *m_jobListLock = true;
-  m_jobListLocker = m_jobListLockLocker;
-  m_jobListLockLocker = nullptr;
+  m_jobListLocker = std::move(m_jobListLockLocker);
 
   // release the lock on the lock
   *m_jobListLockLocked = false;
@@ -296,14 +274,13 @@ void SocketMultiplexer::lockJobList()
 
 void SocketMultiplexer::unlockJobList()
 {
-  Lock lock(m_mutex);
+  Lock lock(m_mutex.get());
 
   // make sure we're the one that called lockJobList()
   assert(*m_jobListLocker == Thread::getCurrentThread());
 
   // release the lock
-  delete m_jobListLocker;
-  m_jobListLocker = nullptr;
+  m_jobListLocker.reset();
   *m_jobListLock = false;
   m_jobListLock->signal();
 

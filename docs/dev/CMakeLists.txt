@@ -24,6 +24,7 @@ if (DOXYGEN_FOUND)
   # HACK Only these will show in your IDE
   target_sources(dev-docs PRIVATE
     mainpage.md
+    architecture.md
     contributing.md
     build.md
     protocol_reference.md

@@ -707,6 +707,8 @@ const int *ArchNetworkBSD::getUnblockPipe()
 
 const int *ArchNetworkBSD::getUnblockPipeForThread(ArchThread thread)
 {
+  // another thread may create the pipe first, to wake this one before its first poll
+  std::scoped_lock lock{m_unblockPipeMutex};
   ArchMultithreadPosix *mt = ArchMultithreadPosix::getInstance();
   auto *unblockPipe = static_cast<int *>(mt->getNetworkDataForThread(thread));
   if (unblockPipe == nullptr) {
@@ -714,8 +716,10 @@ const int *ArchNetworkBSD::getUnblockPipeForThread(ArchThread thread)
     if (pipe(unblockPipe) != -1) {
       try {
         setBlockingOnSocket(unblockPipe[0], false);
-        mt->setNetworkDataForCurrentThread(unblockPipe);
+        mt->setNetworkDataForThread(thread, unblockPipe);
       } catch (...) {
+        close(unblockPipe[0]);
+        close(unblockPipe[1]);
         delete[] unblockPipe;
         unblockPipe = nullptr;
       }

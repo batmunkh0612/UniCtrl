@@ -64,7 +64,7 @@ void VersionChecker::replyFinished(QNetworkReply *reply)
   }
 }
 
-int VersionChecker::getStageVersion(QString stage)
+int VersionChecker::getStageVersion(const QString &stage)
 {
   const char *stableName = "stable";
   const char *rcName = "rc";
@@ -101,8 +101,8 @@ int VersionChecker::compareVersions(const QString &left, const QString &right)
   QStringList leftParts = left.split("-");
   QStringList rightParts = right.split("-");
 
-  QString leftNumber = leftParts.at(0);
-  QString rightNumber = rightParts.at(0);
+  const QString &leftNumber = leftParts.at(0);
+  const QString &rightNumber = rightParts.at(0);
 
   QStringList leftNumberParts = leftNumber.split(".");
   QStringList rightNumberParts = rightNumber.split(".");

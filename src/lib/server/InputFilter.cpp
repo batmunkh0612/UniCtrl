@@ -36,7 +36,7 @@ InputFilter::KeystrokeCondition::KeystrokeCondition(IEventQueue *events, IPlatfo
       m_mask(info->m_mask),
       m_events(events)
 {
-  free(info);
+  delete info;
 }
 
 InputFilter::KeystrokeCondition::KeystrokeCondition(IEventQueue *events, KeyID key, KeyModifierMask mask)
@@ -187,7 +187,7 @@ std::string InputFilter::ScreenConnectedCondition::format() const
 InputFilter::FilterStatus InputFilter::ScreenConnectedCondition::match(const Event &event)
 {
   if (event.getType() == EventTypes::ServerConnected) {
-    const auto *info = static_cast<Server::ScreenConnectedInfo *>(event.getData());
+    const auto *info = static_cast<const Server::ScreenConnectedInfo *>(event.getDataObject());
     if (m_screen == info->m_screen || m_screen.empty()) {
       return FilterStatus::Activate;
     }
@@ -237,7 +237,7 @@ void InputFilter::LockCursorToScreenAction::perform(const Event &event)
   );
 }
 
-InputFilter::RestartServer::RestartServer(Mode mode) : m_mode(mode)
+InputFilter::RestartServer::RestartServer(IEventQueue *events, Mode mode) : m_mode(mode), m_events(events)
 {
   // do nothing
 }
@@ -261,8 +261,8 @@ std::string InputFilter::RestartServer::format() const
 
 void InputFilter::RestartServer::perform(const Event &)
 {
-  // HACK Super hack we should gracefully exit
-  exit(0);
+  LOG_INFO("restarting server");
+  m_events->addEvent(Event(EventTypes::Quit));
 }
 
 InputFilter::SwitchToScreenAction::SwitchToScreenAction(IEventQueue *events, const std::string &screen)
@@ -293,7 +293,7 @@ void InputFilter::SwitchToScreenAction::perform(const Event &event)
   // event if it has one.
   std::string screen = m_screen;
   if (screen.empty() && event.getType() == EventTypes::ServerConnected) {
-    const auto *info = static_cast<Server::ScreenConnectedInfo *>(event.getData());
+    const auto *info = static_cast<const Server::ScreenConnectedInfo *>(event.getDataObject());
     screen = info->m_screen;
   }
 
@@ -348,7 +348,7 @@ InputFilter::Action *InputFilter::SwitchToNextScreenAction::clone() const
 
 std::string InputFilter::SwitchToNextScreenAction::format() const
 {
-  return "switchToNextScreen()";
+  return "switchToNextScreen";
 }
 
 void InputFilter::SwitchToNextScreenAction::perform(const Event &event)
@@ -430,12 +430,12 @@ InputFilter::KeystrokeAction::KeystrokeAction(IEventQueue *events, IPlatformScre
 
 InputFilter::KeystrokeAction::~KeystrokeAction()
 {
-  free(m_keyInfo);
+  delete m_keyInfo;
 }
 
 void InputFilter::KeystrokeAction::adoptInfo(IPlatformScreen::KeyInfo *info)
 {
-  free(m_keyInfo);
+  delete m_keyInfo;
   m_keyInfo = info;
 }
 
@@ -891,6 +891,7 @@ void InputFilter::handleEvent(const Event &event)
       event.getType(), this, event.getData(),
       event.getFlags() | Event::EventFlags::DontFreeData | Event::EventFlags::DeliverImmediately
   );
+  myEvent.setDataObject(event.getDataObject());
 
   // let each rule try to match the event until one does
   for (auto rule = m_ruleList.begin(); rule != m_ruleList.end(); ++rule) {

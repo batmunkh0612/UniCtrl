@@ -69,6 +69,7 @@ public:
   struct Daemon
   {
     inline static const auto ConfigFile = QStringLiteral("daemon/configFile");
+    inline static const auto ConfigFromAdmin = QStringLiteral("daemon/configFromAdmin");
     inline static const auto Elevate = QStringLiteral("daemon/elevate");
     inline static const auto LogFile = QStringLiteral("daemon/logFile");
     inline static const auto LogLevel = QStringLiteral("daemon/logLevel");
@@ -197,7 +198,6 @@ public:
   static void clearState();
   static void setValue(const QString &key = QString(), const QVariant &value = QVariant());
   static QVariant value(const QString &key = QString());
-  static void restoreDefaultSettings();
   static QVariant defaultValue(const QString &key);
   static bool isServerConfigFileReadable();
   static bool isWritable();
@@ -213,7 +213,6 @@ public:
   static NetworkProtocol networkProtocol();
   static void save(bool emitSaving = true);
   static QStringList validKeys();
-  static QStringList validGroups();
   static QString portableSettingsFile();
   static void removeUnknownScreens(const QStringList &knownScreens);
   static QVariant screenDefaults(const QString &key);
@@ -299,6 +298,7 @@ private:
     , Core::UseHooks
     , Core::Language
     , Daemon::ConfigFile
+    , Daemon::ConfigFromAdmin
     , Daemon::Elevate
     , Daemon::LogFile
     , Daemon::LogLevel

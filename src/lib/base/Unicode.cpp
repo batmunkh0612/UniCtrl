@@ -45,6 +45,28 @@ inline static void setError(bool *errors)
   }
 }
 
+// skips a leading 0xfeff or 0xfffe and returns true if the data is byte swapped
+static bool skipByteOrderMark16(const uint8_t *&data, uint32_t &n)
+{
+  if (n == 0) {
+    return false;
+  }
+  switch (decode16(data, false)) {
+  case 0x0000feff:
+    data += 2;
+    --n;
+    return false;
+
+  case 0x0000fffe:
+    data += 2;
+    --n;
+    return true;
+
+  default:
+    return false;
+  }
+}
+
 //
 // Unicode
 //
@@ -152,25 +174,7 @@ std::string Unicode::doUCS2ToUTF8(const uint8_t *data, uint32_t n, bool *errors)
   std::string dst;
   dst.reserve(n);
 
-  // check if first character is 0xfffe or 0xfeff
-  bool byteSwapped = false;
-  if (n >= 1) {
-    switch (decode16(data, false)) {
-    case 0x0000feff:
-      data += 2;
-      --n;
-      break;
-
-    case 0x0000fffe:
-      byteSwapped = true;
-      data += 2;
-      --n;
-      break;
-
-    default:
-      break;
-    }
-  }
+  const bool byteSwapped = skipByteOrderMark16(data, n);
 
   // convert each character
   for (; n > 0; --n) {
@@ -188,25 +192,7 @@ std::string Unicode::doUTF16ToUTF8(const uint8_t *data, uint32_t n, bool *errors
   std::string dst;
   dst.reserve(n);
 
-  // check if first character is 0xfffe or 0xfeff
-  bool byteSwapped = false;
-  if (n >= 1) {
-    switch (decode16(data, false)) {
-    case 0x0000feff:
-      data += 2;
-      --n;
-      break;
-
-    case 0x0000fffe:
-      byteSwapped = true;
-      data += 2;
-      --n;
-      break;
-
-    default:
-      break;
-    }
-  }
+  bool byteSwapped = skipByteOrderMark16(data, n);
 #ifdef WORDS_BIGENDIAN
   byteSwapped = !byteSwapped;
 #endif
@@ -241,142 +227,66 @@ std::string Unicode::doUTF16ToUTF8(const uint8_t *data, uint32_t n, bool *errors
   return dst;
 }
 
+// Length of the UTF-8 sequence that lead starts, or 0 if it cannot start one
+static uint32_t utf8SequenceLength(uint8_t lead)
+{
+  if (lead < 0x80) {
+    return 1;
+  }
+  if (lead < 0xc0) {
+    return 0; // continuation byte
+  }
+  if (lead < 0xe0) {
+    return 2;
+  }
+  if (lead < 0xf0) {
+    return 3;
+  }
+  if (lead < 0xf8) {
+    return 4;
+  }
+  if (lead < 0xfc) {
+    return 5;
+  }
+  if (lead < 0xfe) {
+    return 6;
+  }
+  return 0;
+}
+
 uint32_t Unicode::fromUTF8(const uint8_t *&data, uint32_t &n)
 {
   assert(data != nullptr);
   assert(n != 0);
 
-  // compute character encoding length, checking for overlong
-  // sequences (i.e. characters that don't use the shortest
-  // possible encoding).
-  uint32_t size;
-  if (data[0] < 0x80) {
-    // 0xxxxxxx
-    size = 1;
-  } else if (data[0] < 0xc0) {
-    // 10xxxxxx -- in the middle of a multibyte character.  counts
-    // as one invalid character.
-    --n;
-    ++data;
-    return s_invalid;
-  } else if (data[0] < 0xe0) {
-    // 110xxxxx
-    size = 2;
-  } else if (data[0] < 0xf0) {
-    // 1110xxxx
-    size = 3;
-  } else if (data[0] < 0xf8) {
-    // 11110xxx
-    size = 4;
-  } else if (data[0] < 0xfc) {
-    // 111110xx
-    size = 5;
-  } else if (data[0] < 0xfe) {
-    // 1111110x
-    size = 6;
-  } else {
-    // invalid sequence.  dunno how many bytes to skip so skip one.
+  // a byte that can't start a sequence counts as one invalid character
+  const uint32_t size = utf8SequenceLength(data[0]);
+  if (size == 0) {
     --n;
     ++data;
     return s_invalid;
   }
 
-  // make sure we have enough data
   if (size > n) {
     data += n;
     n = 0;
     return s_invalid;
   }
 
-  // extract character
-  uint32_t c;
-  switch (size) {
-  case 1:
-    c = static_cast<uint32_t>(data[0]);
-    break;
-
-  case 2:
-    c = ((static_cast<uint32_t>(data[0]) & 0x1f) << 6) | (static_cast<uint32_t>(data[1]) & 0x3f);
-    break;
-
-  case 3:
-    c = ((static_cast<uint32_t>(data[0]) & 0x0f) << 12) | ((static_cast<uint32_t>(data[1]) & 0x3f) << 6) |
-        (static_cast<uint32_t>(data[2]) & 0x3f);
-    break;
-
-  case 4:
-    c = ((static_cast<uint32_t>(data[0]) & 0x07) << 18) | ((static_cast<uint32_t>(data[1]) & 0x3f) << 12) |
-        ((static_cast<uint32_t>(data[2]) & 0x3f) << 6) | (static_cast<uint32_t>(data[3]) & 0x3f);
-    break;
-
-  case 5:
-    c = ((static_cast<uint32_t>(data[0]) & 0x03) << 24) | ((static_cast<uint32_t>(data[1]) & 0x3f) << 18) |
-        ((static_cast<uint32_t>(data[2]) & 0x3f) << 12) | ((static_cast<uint32_t>(data[3]) & 0x3f) << 6) |
-        (static_cast<uint32_t>(data[4]) & 0x3f);
-    break;
-
-  case 6:
-    c = ((static_cast<uint32_t>(data[0]) & 0x01) << 30) | ((static_cast<uint32_t>(data[1]) & 0x3f) << 24) |
-        ((static_cast<uint32_t>(data[2]) & 0x3f) << 18) | ((static_cast<uint32_t>(data[3]) & 0x3f) << 12) |
-        ((static_cast<uint32_t>(data[4]) & 0x3f) << 6) | (static_cast<uint32_t>(data[5]) & 0x3f);
-    break;
-
-  default:
-    assert(0 && "invalid size");
-    return s_invalid;
+  // every byte after the first must be 10xxxxxx; a sequence cut short by
+  // another byte is one malformed character covering only its valid prefix
+  static const uint8_t s_leadMask[] = {0, 0x7f, 0x1f, 0x0f, 0x07, 0x03, 0x01};
+  uint32_t c = data[0] & s_leadMask[size];
+  for (uint32_t i = 1; i < size; ++i) {
+    if ((data[i] & 0xc0) != 0x80) {
+      data += i;
+      n -= i;
+      return s_invalid;
+    }
+    c = (c << 6) | (data[i] & 0x3f);
   }
-
-  // check that all bytes after the first have the pattern 10xxxxxx.
-  // truncated sequences are treated as a single malformed character.
-  bool truncated = false;
-  switch (size) {
-  case 6:
-    if ((data[5] & 0xc0) != 0x80) {
-      truncated = true;
-      size = 5;
-    }
-    [[fallthrough]];
-
-  case 5:
-    if ((data[4] & 0xc0) != 0x80) {
-      truncated = true;
-      size = 4;
-    }
-    [[fallthrough]];
-
-  case 4:
-    if ((data[3] & 0xc0) != 0x80) {
-      truncated = true;
-      size = 3;
-    }
-    [[fallthrough]];
-
-  case 3:
-    if ((data[2] & 0xc0) != 0x80) {
-      truncated = true;
-      size = 2;
-    }
-    [[fallthrough]];
-
-  case 2:
-    if ((data[1] & 0xc0) != 0x80) {
-      truncated = true;
-      size = 1;
-    }
-    [[fallthrough]];
-
-  default:
-    break;
-  }
-
-  // update parameters
   data += size;
   n -= size;
-
-  // invalid if sequence was truncated
-  if (truncated) {
-    return s_invalid;
-  }
 
   // check for characters that didn't use the smallest possible encoding
   if (static uint32_t s_minChar[] = {0, 0x00000000, 0x00000080, 0x00000800, 0x00010000, 0x00200000, 0x04000000};

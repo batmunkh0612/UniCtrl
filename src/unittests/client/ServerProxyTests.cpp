@@ -11,6 +11,8 @@
 #include "client/Client.h"
 #include "client/ServerProxy.h"
 #include "deskflow/AppUtil.h"
+#include "deskflow/DeskflowException.h"
+#include "deskflow/PacketStreamFilter.h"
 #include "deskflow/ProtocolTypes.h"
 #include "io/IStream.h"
 
@@ -146,7 +148,10 @@ public:
 
   bool dispatchEvent(const Event &event) override
   {
-    const auto handler = m_handlers.find(HandlerKey{event.getType(), event.getTarget()});
+    auto handler = m_handlers.find(HandlerKey{event.getType(), event.getTarget()});
+    if (handler == m_handlers.end()) {
+      handler = m_handlers.find(HandlerKey{EventTypes::Unknown, event.getTarget()});
+    }
     if (handler == m_handlers.end()) {
       return false;
     }
@@ -244,6 +249,11 @@ public:
   {
     return parseHandshakeMessage(code) == ConnectionResult::Disconnect;
   }
+
+  void parseMessageCode(const char *code)
+  {
+    parseMessage(reinterpret_cast<const uint8_t *>(code));
+  }
 };
 
 Client *undereferenceableClient()
@@ -256,6 +266,16 @@ TestAppUtil &testAppUtil()
 {
   static TestAppUtil util;
   return util;
+}
+
+std::string packet(const std::string &payload)
+{
+  const auto size = static_cast<uint32_t>(payload.size());
+  return std::string{
+             static_cast<char>((size >> 24) & 0xff), static_cast<char>((size >> 16) & 0xff),
+             static_cast<char>((size >> 8) & 0xff), static_cast<char>(size & 0xff)
+         } +
+         payload;
 }
 
 const Client::DisconnectRequest *disconnectRequest(const RecordingEventQueue &events)
@@ -326,6 +346,32 @@ void ServerProxyTests::parseHandshakeMessage_protocolError_queuesRefusalRequest(
   QVERIFY(request->kind() == Client::DisconnectRequest::Kind::Refuse);
   QVERIFY(request->refusalReason() == deskflow::core::ConnectionRefusal::ProtocolError);
   QCOMPARE(QString::fromUtf8(request->message()), QStringLiteral("server reported a protocol error"));
+}
+
+void ServerProxyTests::handleData_unknownMessage_keepsNextPacket()
+{
+  RecordingEventQueue events;
+  FakeStream socket;
+  PacketStreamFilter stream(&events, &socket, false);
+  socket.push(packet("ZZZZpayload") + packet(kMsgCClose));
+  ServerProxy proxy(undereferenceableClient(), &stream, &events);
+
+  QVERIFY(events.dispatchEvent(Event(EventTypes::StreamInputReady, socket.getEventTarget())));
+
+  const auto *request = disconnectRequest(events);
+  QVERIFY(request != nullptr);
+  QVERIFY(request->kind() == Client::DisconnectRequest::Kind::Disconnect);
+  QVERIFY(request->message() == nullptr);
+}
+
+void ServerProxyTests::parseMessage_truncatedMessage_throwsProtocolError()
+{
+  RecordingEventQueue events;
+  FakeStream stream;
+  stream.push(std::string("\x00\x01\x00", 3));
+  TestServerProxy proxy(undereferenceableClient(), &stream, &events);
+
+  QVERIFY_THROWS_EXCEPTION(BadClientException, proxy.parseMessageCode(kMsgDMouseMove));
 }
 
 QTEST_MAIN(ServerProxyTests)

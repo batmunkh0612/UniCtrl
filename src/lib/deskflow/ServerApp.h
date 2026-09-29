@@ -19,10 +19,7 @@
 enum class ServerState
 {
   Uninitialized,
-  Initializing,
-  InitializingToStart,
   Initialized,
-  Starting,
   Started
 };
 
@@ -31,7 +28,6 @@ namespace deskflow {
 class Screen;
 }
 class ClientListener;
-class EventQueueTimer;
 class ILogOutputter;
 class IEventQueue;
 class ISocketFactory;
@@ -71,14 +67,12 @@ public:
   void resetServer();
   void handleClientConnected(const Event &e, ClientListener *listener);
   void closeServer(Server *server);
-  void stopRetryTimer();
   void closeClientListener(ClientListener *listen);
   void stopServer();
   void closePrimaryClient(PrimaryClient *primaryClient);
   void closeServerScreen(deskflow::Screen *screen);
   void cleanupServer();
   bool initServer();
-  void retryHandler();
   deskflow::Screen *openServerScreen();
   PrimaryClient *openPrimaryClient(const std::string &name, deskflow::Screen *screen);
   void handleSuspend();
@@ -112,8 +106,7 @@ private:
   deskflow::Screen *m_serverScreen = nullptr;
   PrimaryClient *m_primaryClient = nullptr;
   ClientListener *m_listener = nullptr;
-  EventQueueTimer *m_timer = nullptr;
-  NetworkAddress *m_deskflowAddress = nullptr;
+  std::unique_ptr<NetworkAddress> m_deskflowAddress;
   std::string m_name;
   std::shared_ptr<deskflow::server::Config> m_config;
 };

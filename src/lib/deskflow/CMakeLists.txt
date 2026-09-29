@@ -4,18 +4,12 @@
 # SPDX-FileCopyrightText: (C) 2009 - 2012 Nick Bolton
 # SPDX-License-Identifier: MIT
 
-set(lib_name app)
+# This directory builds two targets, see docs/dev/architecture.md:
+#   domain - protocol, key maps, clipboard, Screen; used by server, client and platform
+#   app    - process wiring (App, ServerApp, ClientApp, IPC servers); uses server, client and platform
 
-# arch
-if(WIN32)
-  set(PLATFORM_CODE
-    win32/AppUtilWindows.cpp
-    win32/AppUtilWindows.h
-  )
-elseif(UNIX)
-  set(PLATFORM_CODE
-    unix/AppUtilUnix.cpp
-    unix/AppUtilUnix.h
+if(UNIX)
+  set(DOMAIN_PLATFORM_CODE
     unix/DeskflowXkbKeyboard.cpp
     unix/DeskflowXkbKeyboard.h
     unix/ISO639Table.h
@@ -24,15 +18,11 @@ elseif(UNIX)
   )
 endif()
 
-add_library(${lib_name} STATIC ${PLATFORM_CODE}
-  App.cpp
-  App.h
+add_library(domain STATIC ${DOMAIN_PLATFORM_CODE}
   AppUtil.cpp
   AppUtil.h
   Chunk.cpp
   Chunk.h
-  ClientApp.cpp
-  ClientApp.h
   ClipboardTypes.h
   Clipboard.cpp
   Clipboard.h
@@ -66,7 +56,6 @@ add_library(${lib_name} STATIC ${PLATFORM_CODE}
   PacketStreamFilter.h
   PlatformScreen.cpp
   PlatformScreen.h
-  ProtocolTypes.cpp
   ProtocolTypes.h
   ProtocolUtil.cpp
   ProtocolUtil.h
@@ -74,30 +63,43 @@ add_library(${lib_name} STATIC ${PLATFORM_CODE}
   Screen.h
   ScreenException.cpp
   ScreenException.h
-  ServerApp.cpp
-  ServerApp.h
   StreamChunker.cpp
   StreamChunker.h
   KeyboardLayoutManager.cpp
   KeyboardLayoutManager.h
+)
+
+target_link_libraries(domain PUBLIC io)
+
+if(UNIX AND NOT APPLE)
+  target_link_libraries(domain PRIVATE ${LIBXKBREGISTRY_LINK_LIBRARIES} ${libs})
+endif()
+
+if(WIN32)
+  set(APP_PLATFORM_CODE
+    win32/AppUtilWindows.cpp
+    win32/AppUtilWindows.h
+  )
+elseif(UNIX)
+  set(APP_PLATFORM_CODE
+    unix/AppUtilUnix.cpp
+    unix/AppUtilUnix.h
+  )
+endif()
+
+add_library(app STATIC ${APP_PLATFORM_CODE}
+  App.cpp
+  App.h
+  ClientApp.cpp
+  ClientApp.h
+  ServerApp.cpp
+  ServerApp.h
   ipc/IpcServer.cpp
   ipc/IpcServer.h
   ipc/DaemonIpcServer.cpp
   ipc/DaemonIpcServer.h
-  ipc/CoreIpc.cpp
-  ipc/CoreIpc.h
   ipc/CoreIpcServer.cpp
   ipc/CoreIpcServer.h
 )
 
-target_link_libraries(${lib_name}
-  PUBLIC
-    common
-    Qt6::Network
-  PRIVATE
-    platform
-)
-
-if(UNIX AND NOT APPLE)
-  target_link_libraries(${lib_name} PRIVATE server ${LIBXKBREGISTRY_LINK_LIBRARIES})
-endif()
+target_link_libraries(app PUBLIC server client platform Qt6::Network)

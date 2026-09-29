@@ -14,6 +14,8 @@
 #include "mt/Mutex.h"
 #include "net/IDataSocket.h"
 
+#include <functional>
+
 class Mutex;
 class Thread;
 class ISocketMultiplexerJob;
@@ -31,6 +33,12 @@ public:
       IEventQueue *events, SocketMultiplexer *socketMultiplexer,
       IArchNetwork::AddressFamily family = IArchNetwork::AddressFamily::INet
   );
+  //! Wrap an accepted \p socket
+  /*!
+  The socket is adopted only once construction succeeds.  It is not polled
+  until refreshJob() (or a subclass's own job) is installed, so a subclass is
+  complete before the multiplexer first calls into it.
+  */
   TCPSocket(IEventQueue *events, SocketMultiplexer *socketMultiplexer, ArchSocket socket);
   TCPSocket(TCPSocket const &) = delete;
   TCPSocket(TCPSocket &&) = delete;
@@ -60,6 +68,9 @@ public:
   virtual ISocketMultiplexerJob *newJob();
 
 protected:
+  // arms the job of a socket it accepted, once construction has finished
+  friend class TCPListenSocket;
+
   enum class JobResult
   {
     Break = -1, //!< Break the Job chain
@@ -79,6 +90,10 @@ protected:
   virtual JobResult doWrite();
 
   void setJob(ISocketMultiplexerJob *);
+  //! Replace the job with newJob(), computed under the job list lock and m_mutex
+  void refreshJob();
+  //! Replace the job with \p makeJob's result, computed under the job list lock and m_mutex
+  void updateJob(const std::function<ISocketMultiplexerJob *()> &makeJob);
 
   bool isConnected() const
   {
@@ -122,6 +137,7 @@ protected:
   }
 
   void sendEvent(EventTypes);
+  void sendConnectionFailedEvent(const char *);
   void discardWrittenData(int bytesWrote);
 
   StreamBuffer m_inputBuffer;
@@ -130,7 +146,6 @@ protected:
 private:
   void init();
 
-  void sendConnectionFailedEvent(const char *);
   void onConnected();
   void onInputShutdown();
   void onOutputShutdown();

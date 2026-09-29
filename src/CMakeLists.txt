@@ -6,6 +6,10 @@
 add_subdirectory(lib)
 add_subdirectory(apps)
 
+if(ENABLE_FUZZING)
+  add_subdirectory(fuzz)
+endif()
+
 option(BUILD_TESTS "Build tests" ON)
 if(BUILD_TESTS)
   add_subdirectory(unittests)

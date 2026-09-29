@@ -12,6 +12,7 @@
 
 #include <memory>
 #include <mutex>
+#include <vector>
 
 class Event;
 class IEventQueue;
@@ -20,6 +21,7 @@ class ISocketMultiplexerJob;
 class QString;
 
 struct Ssl;
+struct ssl_ctx_st;
 
 //! Secure socket
 /*!
@@ -68,9 +70,16 @@ public:
   void initSsl(bool server);
   bool loadCertificate(const QString &filename);
 
+  //! A context holding \p certPath's cert and key, shared until the file changes
+  /*!
+  Parsing the cert and key per connection is costly, so contexts are cached by
+  path and role.  The caller owns one reference and must SSL_CTX_free() it.
+  Returns nullptr (after logging) when the cert cannot be loaded.
+  */
+  static ssl_ctx_st *sharedContext(const QString &certPath, bool server, SecurityLevel securityLevel);
+
 private:
   // SSL
-  void initContext(bool server);
   void createSSL();
   void freeSSL();
   int secureAccept(int s);
@@ -89,16 +98,17 @@ private:
 private:
   // all accesses to m_ssl must be protected by this mutex. The only function that is called
   // from outside SocketMultiplexer thread is close(), so we mostly care about things accessed
-  // by it.
+  // by it. Always taken after the multiplexer job list lock and TCPSocket's m_mutex.
   std::mutex ssl_mutex_;
 
   std::unique_ptr<Ssl> m_ssl;
   bool m_secureReady = false;
   bool m_fatal = false;
+  bool m_server = false;
+  int m_handshakeRetry = 0;
   SecurityLevel m_securityLevel = SecurityLevel::Encrypted;
 
   bool m_writeRetry = false;
   int m_writeRetrySize = 0;
-  int m_writeStaticBufferSize = 0;
-  void *m_writeStaticBuffer = nullptr;
+  std::vector<uint8_t> m_writeBuffer;
 };

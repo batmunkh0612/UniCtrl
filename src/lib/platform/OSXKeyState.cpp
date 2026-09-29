@@ -13,6 +13,7 @@
 
 #include <Carbon/Carbon.h>
 #include <IOKit/hidsystem/IOHIDLib.h>
+#include <cstring>
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -354,11 +355,8 @@ KeyButton OSXKeyState::mapKeyFromEvent(KeyIDs &ids, KeyModifierMask *maskOut, CG
   bool isCommand = ((modifiers & s_commandModifiers) != 0);
   modifiers &= ~s_commandModifiers;
 
-  // if we've used a command key then we want the glyph produced without
-  // the option key (i.e. the base glyph).
-  // if (isCommand) {
+  // we always want the glyph produced without the option key (i.e. the base glyph).
   modifiers &= ~optionKey;
-  //}
 
   // choose action
   uint16_t action;
@@ -643,7 +641,7 @@ void OSXKeyState::setKeyboardModifiers(CGKeyCode virtualKey, bool keyDown)
 kern_return_t OSXKeyState::postHIDVirtualKey(uint8_t virtualKey, bool postDown)
 {
   NXEventData event;
-  bzero(&event, sizeof(NXEventData));
+  std::memset(&event, 0, sizeof(NXEventData));
   auto driver = getEventDriver();
   kern_return_t result = KERN_FAILURE;
 

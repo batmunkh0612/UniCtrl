@@ -30,14 +30,14 @@ public:
    * @param nativeName English, Español etc..
    * @return  639 name for the language e, zh_CN , it, etc..)
    */
-  static QString nativeTo639Name(QString nativeName);
+  static QString nativeTo639Name(const QString &nativeName);
 
   /**
    * @brief toNativeName Convert a 639 Name into a Native Language string
    * @param shortName A 639 name en, es etc...
    * @return  native language string for the language
    */
-  static QString toNativeName(QString shortName);
+  static QString toNativeName(const QString &shortName);
 
   /**
    * @brief currentLanguage

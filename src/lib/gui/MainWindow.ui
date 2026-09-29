@@ -383,7 +383,7 @@
               </spacer>
              </item>
              <item>
-              <widget class="QLabel" name="m_pLabelServerName">
+              <widget class="QLabel" name="labelServerName">
                <property name="sizePolicy">
                 <sizepolicy hsizetype="Preferred" vsizetype="Maximum">
                  <horstretch>0</horstretch>

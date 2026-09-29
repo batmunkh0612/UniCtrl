@@ -8,6 +8,8 @@
 
 #include "IpcServer.h"
 
+#include "common/StatusSink.h"
+
 #include <QObject>
 #include <QSet>
 
@@ -15,17 +17,22 @@ class QLocalSocket;
 
 namespace deskflow::core::ipc {
 
-class CoreIpcServer : public IpcServer
+// Installs itself as the status sink while alive and forwards status to connected GUI clients.
+class CoreIpcServer : public IpcServer, public IStatusSink
 {
   Q_OBJECT
 
 public:
   explicit CoreIpcServer(QObject *parent);
+  ~CoreIpcServer() override;
 
-  static CoreIpcServer &instance();
+  void sendStatus(const QString &command, const QString &args) override;
 
 private:
   void processCommand(QLocalSocket *clientSocket, const QString &command, const QStringList &parts) override;
+#if defined(Q_OS_WIN)
+  bool isClientAllowed(QLocalSocket *clientSocket) override;
+#endif
 };
 
 } // namespace deskflow::core::ipc

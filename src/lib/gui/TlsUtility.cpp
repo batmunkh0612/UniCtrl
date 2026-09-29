@@ -8,6 +8,7 @@
 #include "TlsUtility.h"
 
 #include "common/Settings.h"
+#include "net/FingerprintDatabase.h"
 #include "net/SecureUtils.h"
 
 #include <QFile>
@@ -31,7 +32,7 @@ bool isCertValid(const QString &certPath)
     return false;
   }
 
-  const auto cert = certs.first();
+  const auto &cert = certs.first();
   if (cert.isNull()) {
     //: %1 will be replaced by the certificate path
     qDebug() << QObject::tr("failed to parse certificate file: %1").arg(certPath);
@@ -88,7 +89,7 @@ QByteArray certFingerprint(const QString &certPath)
     return fingerprint;
   }
 
-  const auto cert = certs.first();
+  const auto &cert = certs.first();
   if (cert.isNull()) {
     //: %1 will be replaced by the certificate path
     qWarning() << QObject::tr("failed to parse certificate file: %1").arg(certPath);
@@ -105,7 +106,7 @@ bool generateCertificate()
       "all clients must trust the new fingerprint"
   );
 
-  const auto keyLength = std::max(2048, Settings::value(Settings::Security::KeySize).toInt());
+  const auto keyLength = std::max(kMinKeySize, Settings::value(Settings::Security::KeySize).toInt());
   const auto certPath = Settings::value(Settings::Security::Certificate).toString();
 
   QFileInfo info(certPath);
@@ -122,6 +123,42 @@ bool generateCertificate()
   }
   qDebug("tls certificate generated");
   return true;
+}
+
+bool enforceMinKeySize()
+{
+  if (Settings::value(Settings::Security::KeySize).toInt() >= kMinKeySize)
+    return false;
+
+  Settings::setValue(Settings::Security::KeySize, kMinKeySize);
+  return true;
+}
+
+QByteArray ensureCertificate(bool replaceInvalid)
+{
+  const auto certPath = Settings::value(Settings::Security::Certificate).toString();
+  const bool exists = QFile::exists(certPath);
+  const bool replace = exists && replaceInvalid && !isCertValid(certPath);
+  if (replace)
+    qWarning("invalid certificate, generating a new one");
+  if ((!exists || replace) && !generateCertificate())
+    return {};
+  return certFingerprint(certPath);
+}
+
+bool isTrusted(const QString &dbPath, const Fingerprint &fingerprint)
+{
+  FingerprintDatabase db;
+  db.read(dbPath);
+  return db.isTrusted(fingerprint);
+}
+
+bool addTrusted(const QString &dbPath, const Fingerprint &fingerprint)
+{
+  FingerprintDatabase db;
+  db.read(dbPath);
+  db.addTrusted(fingerprint);
+  return db.write(dbPath);
 }
 
 } // namespace deskflow::gui::TlsUtility

@@ -22,6 +22,8 @@ private Q_SLOTS:
   void keyRepeat();
   void keyUp_data();
   void keyUp();
+  void isValidName_data();
+  void isValidName();
 
 private:
   Log m_log;

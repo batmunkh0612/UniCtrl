@@ -15,6 +15,7 @@
 
 #include <list>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <vector>
 
@@ -89,9 +90,6 @@ public:
   std::string get(Format) const override;
 
 private:
-  // remove all converters from our list
-  void clearConverters();
-
   // get the converter for a clipboard format.  returns nullptr if no
   // suitable converter.  iff onlyIfNotAdded is true then also
   // return nullptr if a suitable converter was found but we already
@@ -248,7 +246,7 @@ protected:
     // index of next byte in m_data to send
     uint32_t m_ptr = 0;
   };
-  using ReplyList = std::list<Reply *>;
+  using ReplyList = std::list<std::unique_ptr<Reply>>;
   using ReplyMap = std::map<Window, ReplyList>;
   using ReplyEventMask = std::map<Window, long>;
 
@@ -267,12 +265,11 @@ protected:
 
   // reply methods
   bool insertMultipleReply(Window, ::Time, Atom);
-  void insertReply(Reply *);
+  void insertReply(std::unique_ptr<Reply>);
   void pushReplies();
   void pushReplies(ReplyMap::iterator &, ReplyList &, ReplyList::iterator);
   bool sendReply(Reply *);
   void clearReplies();
-  void clearReplies(ReplyList &);
   void sendNotify(Window requestor, Atom selection, Atom target, Atom property, Time time);
   bool wasOwnedAtTime(::Time) const;
 
@@ -281,7 +278,7 @@ protected:
   Atom getTimestampData(std::string &, int *format) const;
 
 private:
-  using ConverterList = std::vector<IXWindowsClipboardConverter *>;
+  using ConverterList = std::vector<std::unique_ptr<IXWindowsClipboardConverter>>;
 
   Display *m_display;
   Window m_window;

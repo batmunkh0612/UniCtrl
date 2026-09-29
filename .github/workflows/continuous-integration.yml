@@ -15,6 +15,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 env:
   GIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
   PACKAGE_PREFIX: "deskflow"
@@ -25,13 +28,16 @@ jobs:
   # Quality gate to allow PR merge, used in the branch protection rules.
   ci-passed:
     runs-on: ubuntu-latest
-    needs: [main-build, test-results, unix, flatpak]
+    needs: [main-build, test-results, unix, flatpak, sanitizers, lint-clang-tidy]
     if: always()
+    permissions: {}
 
     steps:
       - name: Check all steps passed
         run: |
-          if [[ ${{needs.main-build.result}} == 'success' && ${{needs.test-results.result}} == 'success' && ${{needs.unix.result}} == 'success' && ${{needs.flatpak.result}} == 'success' ]]; then
+          # clang-tidy only runs on pull requests, so skipped is fine
+          tidy=${{needs.lint-clang-tidy.result}}
+          if [[ ${{needs.main-build.result}} == 'success' && ${{needs.test-results.result}} == 'success' && ${{needs.unix.result}} == 'success' && ${{needs.flatpak.result}} == 'success' && ${{needs.sanitizers.result}} == 'success' && ( $tidy == 'success' || $tidy == 'skipped' ) ]]; then
             echo "✅ CI passed" > $GITHUB_STEP_SUMMARY
           else
             exit 1
@@ -48,7 +54,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Test summary
         uses: ./.github/actions/test-summary
@@ -58,10 +64,10 @@ jobs:
     timeout-minutes: 5
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: REUSE Compliance Check
-        uses: fsfe/reuse-action@v5
+        uses: fsfe/reuse-action@bb774aa972c2a89ff34781233d275075cbddf542 # v5.0.0
 
   lint-clang:
     needs: [lint-reuse]
@@ -70,10 +76,183 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Lint Checker
         uses: ./.github/actions/lint-clang
+
+  # Blocking: any .clang-tidy finding on a changed line fails ci-passed.
+  lint-clang-tidy:
+    needs: lint-clang
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    container: debian:trixie-slim
+    timeout-minutes: 30
+
+    steps:
+      - name: Install container dependencies
+        run: |
+          apt update -qqq > /dev/null
+          apt install -qqq git clang-tidy python3 > /dev/null
+
+      - name: Fancy Checkout
+        uses: sithlord48/fancy-checkout@8db15be361005e6d51b0a3b51b39bebd4cde170c # v2.0.0
+
+      - name: Install dependencies
+        uses: ./.github/actions/install-dependencies
+        with:
+          like: "debian"
+
+      # Building generates the moc/uic headers the compile database refers to
+      - name: Build
+        run: |
+          cmake -B build -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DSKIP_BUILD_TESTS=ON
+          cmake --build build -j4
+
+      - name: clang-tidy on changed lines
+        shell: bash
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          base="origin/$BASE_REF"
+          # Only sources in the compile database; platform files for other OSes can't be parsed here
+          files=$(git diff --name-only "$base...HEAD" -- 'src/*.cpp' | while read -r f; do
+            if grep -qF "/$f\"" build/compile_commands.json; then echo "$f"; fi
+          done)
+          if [ -z "$files" ]; then
+            echo "No changed sources to check"
+            exit 0
+          fi
+          tidy_diff=$(ls /usr/bin/clang-tidy-diff*.py | head -1)
+          git diff -U0 "$base...HEAD" -- $files | python3 "$tidy_diff" -p1 -path build -quiet -j4 | tee clang-tidy.log
+          if grep -qE "(warning|error):" clang-tidy.log; then
+            echo "::error::clang-tidy reported findings on changed lines, see the step log"
+            exit 1
+          fi
+
+  # AddressSanitizer + UndefinedBehaviorSanitizer over the unit tests and the fuzz corpora; blocking.
+  # ThreadSanitizer is advisory: Qt's own locks are invisible to it unless Qt is built with it too.
+  sanitizers:
+    needs: lint-clang
+    name: linux-${{ matrix.sanitizer.name }}
+    runs-on: ubuntu-latest
+    container:
+      image: debian:trixie-slim
+      # LeakSanitizer stops the process's threads with ptrace
+      options: --cap-add=SYS_PTRACE
+    timeout-minutes: 40
+    continue-on-error: ${{ matrix.sanitizer.advisory }}
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer:
+          - name: asan-ubsan
+            flags: "address;undefined"
+            fuzzing: "ON"
+            ctest-args: ""
+            advisory: false
+          - name: tsan
+            flags: "thread"
+            fuzzing: "OFF"
+            # base/mt/net/server/client/ipc only; Qt-heavy tests need a TSan-built Qt
+            ctest-args: '-R "^(ArchTests|StringTests|UnicodeTests|LogTests|FileLogOutputterTests|BaseExceptionTests|EventQueueTests|SecureUtilsTests|Fingerprint.*Tests|SocketTests|TCPListenSocketTests|SecureSocketTests|ServerConfigTests|ServerTests|ClientProxyTests|ClientListenerTests|ServerProxyTests|Ipc.*Tests)$"'
+            advisory: true
+
+    steps:
+      - name: Install container dependencies
+        run: |
+          apt update -qqq > /dev/null
+          apt install -qqq git > /dev/null
+
+      - name: Fancy Checkout
+        uses: sithlord48/fancy-checkout@8db15be361005e6d51b0a3b51b39bebd4cde170c # v2.0.0
+
+      - name: Install dependencies
+        uses: ./.github/actions/install-dependencies
+        with:
+          like: "debian"
+
+      - name: Configure
+        run: >-
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DSKIP_BUILD_TESTS=ON -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+          "-DENABLE_SANITIZERS=${{ matrix.sanitizer.flags }}" -DENABLE_FUZZING=${{ matrix.sanitizer.fuzzing }}
+
+      - name: Build
+        run: cmake --build build -j4
+
+      - name: Tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+          ASAN_OPTIONS: detect_leaks=1
+          UBSAN_OPTIONS: print_stacktrace=1
+          TSAN_OPTIONS: second_deadlock_stack=1
+        run: ctest --test-dir build --output-on-failure -j4 ${{ matrix.sanitizer.ctest-args }}
+
+  # Advisory: about a minute of libFuzzer per target, starting from the committed corpora.
+  fuzz-smoke:
+    needs: lint-clang
+    runs-on: ubuntu-latest
+    container:
+      image: debian:trixie-slim
+      options: --cap-add=SYS_PTRACE
+    timeout-minutes: 40
+    continue-on-error: true
+    env:
+      FUZZERS: >-
+        ProtocolUtilFuzzer ClipboardChunkFuzzer ClipboardUnmarshallFuzzer PacketStreamFilterFuzzer
+        ServerConfigFuzzer IpcServerFuzzer IpcClientFuzzer
+
+    steps:
+      - name: Install container dependencies
+        run: |
+          apt update -qqq > /dev/null
+          apt install -qqq git clang libclang-rt-dev lld > /dev/null
+
+      - name: Fancy Checkout
+        uses: sithlord48/fancy-checkout@8db15be361005e6d51b0a3b51b39bebd4cde170c # v2.0.0
+
+      - name: Install dependencies
+        uses: ./.github/actions/install-dependencies
+        with:
+          like: "debian"
+
+      - name: Configure
+        env:
+          CC: clang
+          CXX: clang++
+        run: >-
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS=-O1 -DSKIP_BUILD_TESTS=ON -DBUILD_TESTS=OFF
+          -DENABLE_FUZZING=ON "-DENABLE_SANITIZERS=address;undefined"
+
+      - name: Build
+        run: cmake --build build -j4 --target $FUZZERS
+
+      - name: Fuzz
+        shell: bash
+        env:
+          # relative: github.workspace is the host path, not the container mount
+          LSAN_OPTIONS: suppressions=src/fuzz/lsan.supp
+        run: |
+          mkdir -p crashes
+          failed=""
+          for fuzzer in $FUZZERS; do
+            mkdir -p "corpus/$fuzzer"
+            if ! build/bin/$fuzzer -max_total_time=60 -rss_limit_mb=2048 -timeout=30 -artifact_prefix="crashes/$fuzzer-" \
+                "corpus/$fuzzer" "src/fuzz/corpus/$fuzzer"; then
+              failed="$failed $fuzzer"
+            fi
+          done
+          if [ -n "$failed" ]; then
+            echo "::error::fuzzers found crashes:$failed"
+            exit 1
+          fi
+
+      - name: Upload crashes
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: fuzz-crashes
+          path: crashes
 
   analyze-valgrind:
     needs: lint-clang
@@ -84,10 +263,11 @@ jobs:
     needs: lint-clang
     name: ${{ matrix.target.name }}
     runs-on: ${{ matrix.target.runs-on }}
-    permissions:
-      contents: write
     container: ${{ matrix.target.container }}
     timeout-minutes: ${{ matrix.target.timeout }}
+    env:
+      # Forks and PRs have no signing secrets; skip signing instead of failing.
+      APPLE_SIGNING: ${{ ((github.ref == 'refs/heads/master') || contains(github.ref, '/tags/v')) && secrets.APPLE_CODESIGN_P12 != '' && secrets.APPLE_CODESIGN_DEV != '' && secrets.APPLE_NOTARIZE_ID != '' }}
     strategy:
       # Normally, we want to fail fast, but in this case we shouldn't since one target may
       # fail due to transient issues unrelated to the build.
@@ -120,7 +300,7 @@ jobs:
           - name: "macos-x64"
             runs-on: macos-15-intel
             timeout: 30
-            qt-version: 6.9.3
+            qt-version: 6.8.3
             config-args: '-DCMAKE_OSX_ARCHITECTURES="x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=12 -DCMAKE_OSX_SYSROOT=/Applications/Xcode_16.4.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk ${APPLE_CODESIGN_DEV:+-DAPPLE_CODESIGN_DEV="$APPLE_CODESIGN_DEV"}'
 
           - name: "debian-x86_64"
@@ -248,13 +428,13 @@ jobs:
       # Fancy checkout gets all the tags
       # it also makes sure we can use git --describe correctly
       - name: Fancy Checkout
-        uses: sithlord48/fancy-checkout@v2
+        uses: sithlord48/fancy-checkout@8db15be361005e6d51b0a3b51b39bebd4cde170c # v2.0.0
 
       # This effectively runs `vcvarsall.bat`, etc. It's not actually installing
       # VC++ as that's already pre-installed on the Windows runner.
       - name: Setup VC++ environment
         if: ${{ runner.os == 'Windows' }}
-        uses: TheMrMilchmann/setup-msvc-dev@v4
+        uses: TheMrMilchmann/setup-msvc-dev@368ef7d1ee4d1171b31d4a7f67f4d954f903f5a9 # v4.1.0
         with:
           arch: ${{matrix.target.arch}}
           spectre: true
@@ -272,11 +452,11 @@ jobs:
 
       - name: Configure
         env:
-          APPLE_CODESIGN_DEV: ${{ ((github.ref == 'refs/heads/master') || (contains(github.ref, '/tags/v'))) && secrets.APPLE_CODESIGN_DEV || '' }}
+          APPLE_CODESIGN_DEV: ${{ env.APPLE_SIGNING == 'true' && secrets.APPLE_CODESIGN_DEV || '' }}
         run: ${{env.CMAKE_CONFIGURE}} ${{ matrix.target.config-args }} ${{ steps.get-deps.outputs.vcpkg-cmake-config }} -DPACKAGE_VERSION_LABEL="${{env.DESKFLOW_PACKAGE_VERSION}}"
 
       - name: Import code-signing certificate
-        if: runner.os == 'macOS' && ((github.ref == 'refs/heads/master') || (contains(github.ref, '/tags/v')))
+        if: runner.os == 'macOS' && env.APPLE_SIGNING == 'true'
         uses: ./.github/actions/codesign-keychain
         with:
           action: import
@@ -320,7 +500,7 @@ jobs:
           fi
 
       - name: Notarize (macOS)
-        if: runner.os == 'macOS' && ((github.ref == 'refs/heads/master') || (contains(github.ref, '/tags/v')))
+        if: runner.os == 'macOS' && env.APPLE_SIGNING == 'true'
         shell: bash
         env:
           APPLE_NOTARIZE_ID: ${{ secrets.APPLE_NOTARIZE_ID }}
@@ -342,7 +522,7 @@ jobs:
           xcrun stapler staple build/deskflow[-_]*.dmg
 
       - name: Clean up keychain
-        if: always() && runner.os == 'macOS' && ((github.ref == 'refs/heads/master') || (contains(github.ref, '/tags/v')))
+        if: always() && runner.os == 'macOS' && env.APPLE_SIGNING == 'true'
         uses: ./.github/actions/codesign-keychain
         with:
           action: cleanup
@@ -367,19 +547,44 @@ jobs:
         with:
           like: ${{ matrix.target.like }}
 
-      - name: Update Development Documentation
+      - name: Upload Development Documentation
         if: matrix.target.like == 'arch' && github.ref == 'refs/heads/master'
-        uses: peaceiris/actions-gh-pages@v4
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: build/docs/dev/html
-          force_orphan: true
+          name: dev-docs
+          path: build/docs/dev/html
 
       - name: Upload
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: package-${{ env.PACKAGE_PREFIX }}-${{ matrix.target.name }}
           path: ${{github.workspace}}/build/deskflow[-_]*.*
+
+  # Separate job so only the gh-pages push gets a write token, not every build.
+  dev-docs:
+    needs: main-build
+    if: always() && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download Development Documentation
+        id: download
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        continue-on-error: true
+        with:
+          name: dev-docs
+          path: dev-docs
+
+      - name: Update Development Documentation
+        if: steps.download.outcome == 'success'
+        uses: peaceiris/actions-gh-pages@84c30a85c19949d7eee79c4ff27748b70285e453 # v4.1.0
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: dev-docs
+          force_orphan: true
 
   # Technically, "unix" is a misnomer, but we use it here to mean "Unix-like BSD-derived".
   unix:
@@ -399,10 +604,10 @@ jobs:
       # Fancy checkout gets all the tags
       # it also makes sure we can use git --describe correctly
       - name: Fancy Checkout
-        uses: sithlord48/fancy-checkout@v2
+        uses: sithlord48/fancy-checkout@8db15be361005e6d51b0a3b51b39bebd4cde170c # v2.0.0
       - name: Build on FreeBSD
         if: ${{ matrix.distro.name == 'freebsd' }}
-        uses: vmactions/freebsd-vm@v1
+        uses: vmactions/freebsd-vm@a2f9a41fa97f6848b8c3b791087dfcdaa5b473ff # v1.5.8
         with:
           usesh: true
 
@@ -415,6 +620,7 @@ jobs:
             libX11 libXtst libxkbfile qt6-base qt6-tools libxkbcommon pkgconf libei libportal
             ${{env.CMAKE_CONFIGURE}} -G Ninja
             cmake --build build -j16
+            QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
   flatpak:
     needs: lint-clang
     name: flatpak-${{matrix.flatpak.arch}}
@@ -433,7 +639,7 @@ jobs:
             arch: aarch64
     steps:
       - name: Check out repository
-        uses: sithlord48/fancy-checkout@v2
+        uses: sithlord48/fancy-checkout@8db15be361005e6d51b0a3b51b39bebd4cde170c # v2.0.0
 
       - run: git config --global protocol.file.allow always
 
@@ -447,7 +653,7 @@ jobs:
         run: flatpak-builder-lint manifest deploy/linux/flatpak/org.deskflow.deskflow.yml
 
       - name: Build
-        uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3 # v6.8
         with:
           bundle: deskflow-${{env.DESKFLOW_PACKAGE_VERSION}}-linux-${{matrix.flatpak.arch}}.flatpak
           manifest-path: deploy/linux/flatpak/org.deskflow.deskflow.yml
@@ -459,7 +665,7 @@ jobs:
         run: flatpak-builder-lint --exceptions --user-exceptions deploy/linux/flatpak/ci-build-lint-exceptions.json repo repo
 
       - name: Upload
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: package-${{ env.PACKAGE_PREFIX }}-flatpak-${{matrix.flatpak.arch}}
           path: ${{github.workspace}}/deskflow[-_]*.flatpak
@@ -468,16 +674,18 @@ jobs:
     needs: ci-passed
     if: (github.ref == 'refs/heads/master') || (contains(github.ref, '/tags/v'))
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Fancy Checkout
-        uses: sithlord48/fancy-checkout@v2
+        uses: sithlord48/fancy-checkout@8db15be361005e6d51b0a3b51b39bebd4cde170c # v2.0.0
 
       - name: Get version
         uses: ./.github/actions/get-version
 
       - name: Download artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
 
       - name: Generate package checksums
         id: generate_notes
@@ -491,14 +699,14 @@ jobs:
           echo -e "## Latest Changes:\n$changes" > changelog.txt
 
       - name: Update continuous tag
-        if: (github.ref == 'refs/heads/master') && !(contains(github.ref, '/tags/v'))
+        if: github.repository == 'deskflow/deskflow' && (github.ref == 'refs/heads/master') && !(contains(github.ref, '/tags/v'))
         run: gh release delete continuous --cleanup-tag
         env:
           GITHUB_TOKEN: ${{secrets.GITHUB_TOKEN}}
 
       - name: Deploy continuous
-        if: (github.ref == 'refs/heads/master') && !(contains(github.ref, '/tags/v'))
-        uses: softprops/action-gh-release@v3
+        if: github.repository == 'deskflow/deskflow' && (github.ref == 'refs/heads/master') && !(contains(github.ref, '/tags/v'))
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
           token: "${{ secrets.GITHUB_TOKEN }}"
           tag_name: "continuous"
@@ -513,7 +721,7 @@ jobs:
 
       - name: Deploy release
         if: contains(github.ref, '/tags/v')
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
           token: "${{ secrets.GITHUB_TOKEN }}"
           generate_release_notes: true
@@ -524,6 +732,7 @@ jobs:
             sums.txt
 
       - name: Update Homebrewtap
+        if: github.repository == 'deskflow/deskflow'
         shell: bash
         run: |
           curl -L -X POST \

@@ -17,6 +17,7 @@
 #include "net/NetworkAddress.h"
 
 #include <climits>
+#include <memory>
 #include <string>
 
 class Event;
@@ -74,7 +75,7 @@ public:
     std::string m_message;
   };
 
-  class FailInfo
+  class FailInfo : public EventData
   {
   public:
     explicit FailInfo(const char *what) : m_what(what)
@@ -216,13 +217,12 @@ private:
   void handleHello();
   void handleSuspend();
   void handleResume();
-  void sendClipboardThread(void *);
   void bindNetworkInterface(IDataSocket *socket) const;
 
 private:
   std::string m_name;
   NetworkAddress m_serverAddress;
-  ISocketFactory *m_socketFactory = nullptr;
+  std::unique_ptr<ISocketFactory> m_socketFactory;
   deskflow::Screen *m_screen = nullptr;
   deskflow::IStream *m_stream = nullptr;
   EventQueueTimer *m_timer = nullptr;

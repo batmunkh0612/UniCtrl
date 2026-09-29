@@ -8,6 +8,7 @@
 
 #include "platform/EiKeyState.h"
 
+#include "arch/unix/XArchUnix.h"
 #include "base/Log.h"
 #include "common/Settings.h"
 #include "deskflow/AppUtil.h"
@@ -53,7 +54,7 @@ void EiKeyState::init(int fd, size_t len)
   lseek(fd, 0, SEEK_SET);
 
   if (auto sz = read(fd, buffer.get(), len); (size_t)sz < len) {
-    LOG_WARN("failed to create xkb context: %s", strerror(errno));
+    LOG_WARN("failed to create xkb context: %s", errorToString(errno).c_str());
     return;
   }
 
@@ -109,8 +110,7 @@ std::int32_t EiKeyState::pollActiveGroup() const
 
 void EiKeyState::pollPressedKeys(KeyButtonSet &) const
 {
-  // FIXME
-  return;
+  // libei has no way to query which keys are currently down
 }
 
 std::uint32_t EiKeyState::convertModMask(xkb_mod_mask_t xkbModMaskIn, bool mapMod2ToNumLock) const
@@ -195,7 +195,7 @@ void EiKeyState::assignGeneratedModifiers(std::uint32_t keycode, deskflow::KeyMa
   xkb_mod_mask_t xkbModMask = 0;
   auto state = xkb_state_new(m_xkbKeymap);
 
-  if (enum xkb_state_component changed = xkb_state_update_key(state, keycode, XKB_KEY_DOWN); changed) {
+  if (enum xkb_state_component changed = xkb_state_update_key(state, keycode, XKB_KEY_DOWN); changed != 0) {
     for (xkb_mod_index_t m = 0; m < xkb_keymap_num_mods(m_xkbKeymap); m++) {
       if (xkb_state_mod_index_is_active(state, m, XKB_STATE_MODS_LOCKED))
         item.m_lock = true;

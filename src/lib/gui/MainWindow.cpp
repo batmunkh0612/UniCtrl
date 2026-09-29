@@ -29,7 +29,6 @@
 #include "gui/core/CoreProcess.h"
 #include "gui/ipc/DaemonIpcClient.h"
 #include "gui/widgets/LogDock.h"
-#include "net/FingerprintDatabase.h"
 #include "widgets/StatusBar.h"
 
 #include <QCheckBox>
@@ -140,18 +139,13 @@ MainWindow::MainWindow()
 
   // Force generation of a certificate on the host
   if (TlsUtility::isEnabled()) {
-    if (Settings::value(Settings::Security::KeySize).toInt() < 2048) {
+    if (TlsUtility::enforceMinKeySize()) {
       QMessageBox::information(
           this, kAppName,
           tr("Your current TLS key is smaller than the minimum allowed size, A new key 2048-bit key will be generated.")
       );
-      Settings::setValue(Settings::Security::KeySize, 2048);
     }
-    if (!TlsUtility::isCertValid()) {
-      generateCertificate();
-    } else {
-      m_fingerprint = {QCryptographicHash::Sha256, TlsUtility::certFingerprint()};
-    }
+    updateFingerprint(false);
   }
 
   applyConfig();
@@ -356,14 +350,8 @@ void MainWindow::settingsChanged(const QString &key)
 
   if ((key == Settings::Security::Certificate) || (key == Settings::Security::KeySize) ||
       (key == Settings::Security::TlsEnabled) || (key == Settings::Security::CheckPeers)) {
-    if (TlsUtility::isEnabled()) {
-      if (!TlsUtility::isCertValid()) {
-        qWarning() << tr("invalid certificate, generating a new one");
-        TlsUtility::generateCertificate();
-      }
-      m_fingerprint = {QCryptographicHash::Sha256, TlsUtility::certFingerprint()};
-      updateFingerprintButton();
-    }
+    if (TlsUtility::isEnabled())
+      updateFingerprint(true);
     updateSecurityIcon(m_statusBar->securityIconVisible());
     return;
   }
@@ -852,10 +840,7 @@ void MainWindow::handlePeerFingerprint(const QString &fingerprint)
     return;
   }
 
-  FingerprintDatabase db;
-  db.read(trustedFingerprintDatabase());
-
-  if (db.isTrusted(sha256)) {
+  if (TlsUtility::isTrusted(trustedFingerprintDatabase(), sha256)) {
     qDebug("fingerprint is trusted");
     return;
   }
@@ -871,8 +856,7 @@ void MainWindow::handlePeerFingerprint(const QString &fingerprint)
   FingerprintDialog fingerprintDialog(this, m_fingerprint, mode, sha256);
 
   if (fingerprintDialog.exec() == QDialog::Accepted) {
-    db.addTrusted(sha256);
-    if (!db.write(trustedFingerprintDatabase())) {
+    if (!TlsUtility::addTrusted(trustedFingerprintDatabase(), sha256)) {
       qCritical().noquote() << "unable to write fingerprint to db:" << trustedFingerprintDatabase();
       m_coreProcess.stop();
       return;
@@ -1189,16 +1173,10 @@ QString MainWindow::trustedFingerprintDatabase() const
   return isClient ? Settings::tlsTrustedServersDb() : Settings::tlsTrustedClientsDb();
 }
 
-bool MainWindow::generateCertificate()
+void MainWindow::updateFingerprint(bool replaceInvalidCert)
 {
-  const auto certificate = Settings::value(Settings::Security::Certificate).toString();
-  if (!QFile::exists(certificate) && !TlsUtility::generateCertificate()) {
-    return false;
-  }
-
-  m_fingerprint = {QCryptographicHash::Sha256, TlsUtility::certFingerprint()};
+  m_fingerprint = {QCryptographicHash::Sha256, TlsUtility::ensureCertificate(replaceInvalidCert)};
   updateFingerprintButton();
-  return true;
 }
 
 void MainWindow::serverClientsChanged(const QStringList &clients)
@@ -1246,7 +1224,7 @@ void MainWindow::updateIpLabel(const QStringList &addresses)
   const bool serverStarted = m_coreProcess.isStarted();
   const bool fixedIP = !Settings::value(Settings::Core::Interface).toString().isEmpty();
 
-  if (!fixedIP && addresses.isEmpty() && !serverStarted || (serverStarted && m_serverStartSuggestedIP.isEmpty())) {
+  if ((!fixedIP && addresses.isEmpty() && !serverStarted) || (serverStarted && m_serverStartSuggestedIP.isEmpty())) {
     ui->lblIpAddresses->setText(colorText.arg(palette().linkVisited().color().name(), tr("No IP Detected")));
     ui->lblIpAddresses->setToolTip(tr("Unable to detect an IP address. Check your network connection is active."));
     return;
@@ -1260,7 +1238,8 @@ void MainWindow::updateIpLabel(const QStringList &addresses)
   const QStringList ipList = addresses.filter(ipListFilter);
 
   bool IPValid = true;
-  if (filterIpList && (m_serverStartSuggestedIP != m_currentIpAddress) || !ipList.contains(m_serverStartSuggestedIP)) {
+  if ((filterIpList && (m_serverStartSuggestedIP != m_currentIpAddress)) ||
+      !ipList.contains(m_serverStartSuggestedIP)) {
     IPValid = !ipList.isEmpty();
   }
 
@@ -1325,5 +1304,5 @@ bool MainWindow::canRunCore() const
   const auto mode = m_coreProcess.mode();
   const bool isServer = mode == Settings::CoreMode::Server;
   const bool isClient = mode == Settings::CoreMode::Client;
-  return ((isServer || isClient) && (isClient && !ui->lineHostname->text().isEmpty()) || isServer);
+  return (((isServer || isClient) && (isClient && !ui->lineHostname->text().isEmpty())) || isServer);
 }

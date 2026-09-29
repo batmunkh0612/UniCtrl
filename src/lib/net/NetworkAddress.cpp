@@ -96,6 +96,10 @@ NetworkAddress::~NetworkAddress()
 
 NetworkAddress &NetworkAddress::operator=(const NetworkAddress &addr)
 {
+  if (this == &addr) {
+    return *this;
+  }
+
   if (m_address != nullptr) {
     ARCH->closeAddr(m_address);
     m_address = nullptr;
@@ -172,6 +176,10 @@ size_t NetworkAddress::resolve(size_t index)
 
 bool NetworkAddress::operator==(const NetworkAddress &addr) const
 {
+  if (m_address == nullptr || addr.m_address == nullptr) {
+    // unresolved, so only the requested host and port are known
+    return m_address == addr.m_address && m_hostname == addr.m_hostname && m_port == addr.m_port;
+  }
   return m_address == addr.m_address || ARCH->isEqualAddr(m_address, addr.m_address);
 }
 

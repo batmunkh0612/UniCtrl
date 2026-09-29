@@ -103,10 +103,9 @@ XWindowsScreenSaver::~XWindowsScreenSaver()
   }
 }
 
-void XWindowsScreenSaver::destroy()
+void XWindowsScreenSaver::detachDisplay()
 {
   m_display = nullptr;
-  delete this;
 }
 
 bool XWindowsScreenSaver::handleXEvent(const XEvent *xevent)

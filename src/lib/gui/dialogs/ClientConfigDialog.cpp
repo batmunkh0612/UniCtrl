@@ -14,7 +14,7 @@
 
 ClientConfigDialog::ClientConfigDialog(QWidget *parent)
     : QDialog(parent),
-      ui(new Ui::ClientConfigDialog),
+      ui{std::make_unique<Ui::ClientConfigDialog>()},
       m_buttonBox{new SettingsDialogButtonBox(this)}
 {
   ui->setupUi(this);
@@ -25,10 +25,7 @@ ClientConfigDialog::ClientConfigDialog(QWidget *parent)
   setButtonBoxEnabledButtons();
 }
 
-ClientConfigDialog::~ClientConfigDialog()
-{
-  delete ui;
-}
+ClientConfigDialog::~ClientConfigDialog() = default;
 
 void ClientConfigDialog::changeEvent(QEvent *e)
 {

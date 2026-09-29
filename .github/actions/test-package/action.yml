@@ -1,5 +1,5 @@
 name: "Test Package"
-description: "Installs the built package and verifies the installed binaries can run"
+description: "Installs the built package and verifies the installed binaries can run (on Linux, that a client connects to a server over TLS)"
 
 inputs:
   like:
@@ -29,19 +29,22 @@ runs:
           "$exe" --version
 
         elif [ "$RUNNER_OS" == "Linux" ]; then
+          # Xvfb and openssl are for the end-to-end check below
           if [ "${{inputs.like}}" == "debian" ]; then
-            apt-get install -y ./build/deskflow-*.deb
+            apt-get install -y ./build/deskflow-*.deb xvfb openssl
           elif [ "${{inputs.like}}" == "fedora" ]; then
-            dnf install -y build/deskflow-*.rpm
+            dnf install -y build/deskflow-*.rpm xorg-x11-server-Xvfb openssl
           elif [ "${{inputs.like}}" == "suse" ]; then
-            zypper install -y --allow-unsigned-rpm build/deskflow-*.rpm
+            zypper install -y --allow-unsigned-rpm build/deskflow-*.rpm xorg-x11-server-Xvfb openssl
           elif [ "${{inputs.like}}" == "arch" ]; then
             pacman -U --noconfirm build/deskflow-*.pkg.tar.zst
+            pacman -S --noconfirm --needed xorg-server-xvfb openssl
           else
             echo "Unknown like: ${{inputs.like}}"
             exit 1
           fi
           QT_QPA_PLATFORM=minimal deskflow-core --version
+          timeout 120 bash "${{ github.action_path }}/e2e-linux.sh" deskflow-core
 
         else
           echo "Unknown OS: $RUNNER_OS"

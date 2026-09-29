@@ -34,6 +34,28 @@
 
 static const size_t ModifiersFromXDefaultSize = 32;
 
+namespace {
+bool isKeypadKeysym(KeySym keysym)
+{
+  return IsKeypadKey(keysym) || IsPrivateKeypadKey(keysym);
+}
+
+// true if the case forms of keysym differ and are exactly lower and upper
+bool hasCasePair(KeySym keysym, KeySym lower, KeySym upper)
+{
+  KeySym lKeysym;
+  KeySym uKeysym;
+  XConvertCase(keysym, &lKeysym, &uKeysym);
+  return lKeysym != uKeysym && lKeysym == lower && uKeysym == upper;
+}
+
+void addEntryWithShiftReplaced(deskflow::KeyMap &keyMap, deskflow::KeyMap::KeyItem item, KeyModifierMask lock)
+{
+  item.m_required = (item.m_required & ~KeyModifierShift) | lock;
+  keyMap.addKeyEntry(item);
+}
+} // namespace
+
 XWindowsKeyState::XWindowsKeyState(Display *display, bool useXKB, IEventQueue *events)
     : KeyState(
           events, AppUtil::instance().getKeyboardLayoutList(), Settings::value(Settings::Client::LanguageSync).toBool()
@@ -106,10 +128,10 @@ KeyModifierMask XWindowsKeyState::mapModifiersFromX(unsigned int state) const
     if ((state & (1u << i)) != 0) {
       LOG_VERBOSE("|= modifier: %i", offset + i);
       if (offset + i >= m_modifierFromX.size()) {
-        LOG(
-            (CLOG_ERR "m_modifierFromX is too small (%d) for the "
-                      "requested offset (%d)",
-             m_modifierFromX.size(), offset + i)
+        LOG_ERR(
+            "m_modifierFromX is too small (%d) for the "
+            "requested offset (%d)",
+            m_modifierFromX.size(), offset + i
         );
       } else {
         mask |= m_modifierFromX[offset + i];
@@ -245,7 +267,7 @@ bool XWindowsKeyState::setCurrentLanguageWithDBus(int32_t group) const
 
   if (!reply.isValid()) {
     auto qerror = reply.error();
-    LOG((CLOG_WARN "keyboard layout fail %s : %s", qPrintable(qerror.name()), qPrintable(qerror.message())));
+    LOG_WARN("keyboard layout fail %s : %s", qPrintable(qerror.name()), qPrintable(qerror.message()));
     return true;
   }
 
@@ -331,9 +353,6 @@ void XWindowsKeyState::fakeKey(const Keystroke &keystroke)
 
 void XWindowsKeyState::updateKeysymMap(deskflow::KeyMap &keyMap)
 {
-  // there are up to 4 keysyms per keycode
-  static const int maxKeysyms = 4;
-
   LOG_VERBOSE("non-XKB mapping");
 
   // prepare map from X modifier to KeyModifierMask.  certain bits
@@ -350,32 +369,43 @@ void XWindowsKeyState::updateKeysymMap(deskflow::KeyMap &keyMap)
   // prepare map from KeyID to KeyCode
   m_keyCodeFromKey.clear();
 
-  // get the number of keycodes
-  int minKeycode;
+  int minKeycode = 0;
+  auto allKeysyms = getLevelKeysyms(minKeycode);
+  const auto modifierButtons = getModifierButtons();
+
+  // add entries for each keycode
+  deskflow::KeyMap::KeyItem item;
+  for (size_t i = 0; i < allKeysyms.size(); ++i) {
+    auto keycode = static_cast<KeyCode>(i + minKeycode);
+    item.m_button = static_cast<KeyButton>(keycode);
+    item.m_client = 0;
+    item.m_sensitive = sensitivityFromKeysyms(allKeysyms[i]);
+    addLevelEntries(keyMap, item, allKeysyms[i], keycode, modifierButtons);
+  }
+}
+
+std::vector<XWindowsKeyState::LevelKeysyms> XWindowsKeyState::getLevelKeysyms(int &minKeycode) const
+{
   int maxKeycode;
   XDisplayKeycodes(m_display, &minKeycode, &maxKeycode);
   int numKeycodes = maxKeycode - minKeycode + 1;
 
-  // get the keyboard mapping for all keys
   int keysymsPerKeycode;
-  KeySym *allKeysyms = XGetKeyboardMapping(m_display, minKeycode, numKeycodes, &keysymsPerKeycode);
+  KeySym *keysyms = XGetKeyboardMapping(m_display, minKeycode, numKeycodes, &keysymsPerKeycode);
 
-  // it's more convenient to always have maxKeysyms KeySyms per key
-  {
-    auto *tmpKeysyms = new KeySym[maxKeysyms * numKeycodes];
-    for (int i = 0; i < numKeycodes; ++i) {
-      for (int j = 0; j < maxKeysyms; ++j) {
-        if (j < keysymsPerKeycode) {
-          tmpKeysyms[maxKeysyms * i + j] = allKeysyms[keysymsPerKeycode * i + j];
-        } else {
-          tmpKeysyms[maxKeysyms * i + j] = NoSymbol;
-        }
-      }
+  // it's more convenient to always have one KeySym per shift level
+  std::vector<LevelKeysyms> levelKeysyms(numKeycodes);
+  for (int i = 0; i < numKeycodes; ++i) {
+    for (int j = 0; j < s_numLevels; ++j) {
+      levelKeysyms[i][j] = (j < keysymsPerKeycode) ? keysyms[keysymsPerKeycode * i + j] : NoSymbol;
     }
-    XFree(allKeysyms);
-    allKeysyms = tmpKeysyms;
   }
+  XFree(keysyms);
+  return levelKeysyms;
+}
 
+XWindowsKeyState::NonXKBModifierMap XWindowsKeyState::getModifierButtons()
+{
   // get the buttons assigned to modifiers.  X11 does not predefine
   // the meaning of any modifiers except shift, caps lock, and the
   // control key.  the meaning of a modifier bit (other than those)
@@ -393,7 +423,7 @@ void XWindowsKeyState::updateKeysymMap(deskflow::KeyMap &keyMap)
   // bit unless it's also mapped to some other button.  we're also
   // going to ignore all KeySyms except the first modifier KeySym,
   // which means button 1 above won't map to Meta, just Alt.
-  std::map<KeyCode, unsigned int> modifierButtons;
+  NonXKBModifierMap modifierButtons;
   XModifierKeymap *modifiers = XGetModifierMapping(m_display);
   for (unsigned int i = 0; i < 8; ++i) {
     const KeyCode *buttons = modifiers->modifiermap + i * modifiers->max_keypermod;
@@ -416,168 +446,137 @@ void XWindowsKeyState::updateKeysymMap(deskflow::KeyMap &keyMap)
   } else {
     modifierButtons = m_lastGoodNonXKBModifiers;
   }
+  return modifierButtons;
+}
 
-  // add entries for each keycode
-  deskflow::KeyMap::KeyItem item;
-  for (int i = 0; i < numKeycodes; ++i) {
-    KeySym *keysyms = allKeysyms + maxKeysyms * i;
-    auto keycode = static_cast<KeyCode>(i + minKeycode);
-    item.m_button = static_cast<KeyButton>(keycode);
-    item.m_client = 0;
+KeyModifierMask XWindowsKeyState::sensitivityFromKeysyms(LevelKeysyms &keysyms)
+{
+  KeyModifierMask sensitive = 0;
 
-    // determine modifier sensitivity
-    item.m_sensitive = 0;
+  // if the keysyms in levels 2 or 3 exist and differ from levels
+  // 0 and 1 then the key is sensitive AltGr (Mode_switch)
+  if ((keysyms[2] != NoSymbol && keysyms[2] != keysyms[0]) || (keysyms[3] != NoSymbol && keysyms[2] != keysyms[1])) {
+    sensitive |= KeyModifierAltGr;
+  }
 
-    // if the keysyms in levels 2 or 3 exist and differ from levels
-    // 0 and 1 then the key is sensitive AltGr (Mode_switch)
-    if ((keysyms[2] != NoSymbol && keysyms[2] != keysyms[0]) || (keysyms[3] != NoSymbol && keysyms[2] != keysyms[1])) {
-      item.m_sensitive |= KeyModifierAltGr;
+  // check if the key is caps-lock sensitive.  some systems only
+  // provide one keysym for keys sensitive to caps-lock.  if we
+  // find that then fill in the missing keysym.
+  if (keysyms[0] != NoSymbol && keysyms[1] == NoSymbol && keysyms[2] == NoSymbol && keysyms[3] == NoSymbol) {
+    KeySym lKeysym;
+    KeySym uKeysym;
+    XConvertCase(keysyms[0], &lKeysym, &uKeysym);
+    if (lKeysym != uKeysym) {
+      keysyms[0] = lKeysym;
+      keysyms[1] = uKeysym;
+      sensitive |= KeyModifierCapsLock;
     }
-
-    // check if the key is caps-lock sensitive.  some systems only
-    // provide one keysym for keys sensitive to caps-lock.  if we
-    // find that then fill in the missing keysym.
-    if (keysyms[0] != NoSymbol && keysyms[1] == NoSymbol && keysyms[2] == NoSymbol && keysyms[3] == NoSymbol) {
-      KeySym lKeysym;
-      KeySym uKeysym;
-      XConvertCase(keysyms[0], &lKeysym, &uKeysym);
-      if (lKeysym != uKeysym) {
-        keysyms[0] = lKeysym;
-        keysyms[1] = uKeysym;
-        item.m_sensitive |= KeyModifierCapsLock;
-      }
-    } else if (keysyms[0] != NoSymbol && keysyms[1] != NoSymbol) {
-      KeySym lKeysym;
-      KeySym uKeysym;
-      XConvertCase(keysyms[0], &lKeysym, &uKeysym);
-      if (lKeysym != uKeysym && lKeysym == keysyms[0] && uKeysym == keysyms[1]) {
-        item.m_sensitive |= KeyModifierCapsLock;
-      } else if (keysyms[2] != NoSymbol && keysyms[3] != NoSymbol) {
-        XConvertCase(keysyms[2], &lKeysym, &uKeysym);
-        if (lKeysym != uKeysym && lKeysym == keysyms[2] && uKeysym == keysyms[3]) {
-          item.m_sensitive |= KeyModifierCapsLock;
-        }
-      }
-    }
-
-    // key is sensitive to shift if keysyms in levels 0 and 1 or
-    // levels 2 and 3 don't match.  it's also sensitive to shift
-    // if it's sensitive to caps-lock.
-    if ((item.m_sensitive & KeyModifierCapsLock) != 0) {
-      item.m_sensitive |= KeyModifierShift;
-    } else if ((keysyms[0] != NoSymbol && keysyms[1] != NoSymbol && keysyms[0] != keysyms[1]) ||
-               (keysyms[2] != NoSymbol && keysyms[3] != NoSymbol && keysyms[2] != keysyms[3])) {
-      item.m_sensitive |= KeyModifierShift;
-    }
-
-    // key is sensitive to numlock if any keysym on it is
-    if (IsKeypadKey(keysyms[0]) || IsPrivateKeypadKey(keysyms[0]) || IsKeypadKey(keysyms[1]) ||
-        IsPrivateKeypadKey(keysyms[1]) || IsKeypadKey(keysyms[2]) || IsPrivateKeypadKey(keysyms[2]) ||
-        IsKeypadKey(keysyms[3]) || IsPrivateKeypadKey(keysyms[3])) {
-      item.m_sensitive |= KeyModifierNumLock;
-    }
-
-    // do each keysym (shift level)
-    for (int j = 0; j < maxKeysyms; ++j) {
-      item.m_id = XDGKeyUtil::mapKeySymToKeyID(keysyms[j]);
-      if (item.m_id == kKeyNone) {
-        if (j != 0 && modifierButtons.contains(keycode)) {
-          // pretend the modifier works in other shift levels
-          // because it probably does.
-          if (keysyms[1] == NoSymbol || j != 3) {
-            item.m_id = XDGKeyUtil::mapKeySymToKeyID(keysyms[0]);
-          } else {
-            item.m_id = XDGKeyUtil::mapKeySymToKeyID(keysyms[1]);
-          }
-        }
-        if (item.m_id == kKeyNone) {
-          continue;
-        }
-      }
-
-      // group is 0 for levels 0 and 1 and 1 for levels 2 and 3
-      item.m_group = (j >= 2) ? 1 : 0;
-
-      // compute required modifiers
-      item.m_required = 0;
-      if ((j & 1) != 0) {
-        item.m_required |= KeyModifierShift;
-      }
-      if ((j & 2) != 0) {
-        item.m_required |= KeyModifierAltGr;
-      }
-
-      item.m_generates = 0;
-      item.m_lock = false;
-      if (modifierButtons.contains(keycode)) {
-        // get flags for modifier keys
-        deskflow::KeyMap::initModifierKey(item);
-
-        // add mapping from X (unless we already have)
-        if (item.m_generates != 0) {
-          unsigned int bit = modifierButtons[keycode];
-          if (m_modifierFromX[bit] == 0) {
-            m_modifierFromX[bit] = item.m_generates;
-            m_modifierToX[item.m_generates] = (1u << bit);
-          }
-        }
-      }
-
-      // add key
-      keyMap.addKeyEntry(item);
-      m_keyCodeFromKey.insert(std::make_pair(item.m_id, keycode));
-
-      // add other ways to synthesize the key
-      if ((j & 1) != 0) {
-        // add capslock version of key is sensitive to capslock
-        KeySym lKeysym;
-        KeySym uKeysym;
-        XConvertCase(keysyms[j], &lKeysym, &uKeysym);
-        if (lKeysym != uKeysym && lKeysym == keysyms[j - 1] && uKeysym == keysyms[j]) {
-          item.m_required &= ~KeyModifierShift;
-          item.m_required |= KeyModifierCapsLock;
-          keyMap.addKeyEntry(item);
-          item.m_required |= KeyModifierShift;
-          item.m_required &= ~KeyModifierCapsLock;
-        }
-
-        // add numlock version of key if sensitive to numlock
-        if (IsKeypadKey(keysyms[j]) || IsPrivateKeypadKey(keysyms[j])) {
-          item.m_required &= ~KeyModifierShift;
-          item.m_required |= KeyModifierNumLock;
-          keyMap.addKeyEntry(item);
-          item.m_required |= KeyModifierShift;
-          item.m_required &= ~KeyModifierNumLock;
-        }
-      }
+  } else if (keysyms[0] != NoSymbol && keysyms[1] != NoSymbol) {
+    if (hasCasePair(keysyms[0], keysyms[0], keysyms[1])) {
+      sensitive |= KeyModifierCapsLock;
+    } else if (keysyms[2] != NoSymbol && keysyms[3] != NoSymbol && hasCasePair(keysyms[2], keysyms[2], keysyms[3])) {
+      sensitive |= KeyModifierCapsLock;
     }
   }
 
-  delete[] allKeysyms;
+  // key is sensitive to shift if keysyms in levels 0 and 1 or
+  // levels 2 and 3 don't match.  it's also sensitive to shift
+  // if it's sensitive to caps-lock.
+  if ((sensitive & KeyModifierCapsLock) != 0) {
+    sensitive |= KeyModifierShift;
+  } else if ((keysyms[0] != NoSymbol && keysyms[1] != NoSymbol && keysyms[0] != keysyms[1]) ||
+             (keysyms[2] != NoSymbol && keysyms[3] != NoSymbol && keysyms[2] != keysyms[3])) {
+    sensitive |= KeyModifierShift;
+  }
+
+  // key is sensitive to numlock if any keysym on it is
+  if (std::ranges::any_of(keysyms, isKeypadKeysym)) {
+    sensitive |= KeyModifierNumLock;
+  }
+  return sensitive;
+}
+
+KeyID XWindowsKeyState::levelKeyID(const LevelKeysyms &keysyms, int level, bool isModifier)
+{
+  KeyID id = XDGKeyUtil::mapKeySymToKeyID(keysyms[level]);
+  if (id == kKeyNone && level != 0 && isModifier) {
+    // pretend the modifier works in other shift levels
+    // because it probably does.
+    id = XDGKeyUtil::mapKeySymToKeyID((keysyms[1] == NoSymbol || level != 3) ? keysyms[0] : keysyms[1]);
+  }
+  return id;
+}
+
+void XWindowsKeyState::addLevelEntries(
+    deskflow::KeyMap &keyMap, deskflow::KeyMap::KeyItem &item, const LevelKeysyms &keysyms, KeyCode keycode,
+    const NonXKBModifierMap &modifierButtons
+)
+{
+  const auto modifierButton = modifierButtons.find(keycode);
+  const bool isModifier = modifierButton != modifierButtons.end();
+
+  for (int j = 0; j < s_numLevels; ++j) {
+    item.m_id = levelKeyID(keysyms, j, isModifier);
+    if (item.m_id == kKeyNone) {
+      continue;
+    }
+
+    // group is 0 for levels 0 and 1 and 1 for levels 2 and 3
+    item.m_group = (j >= 2) ? 1 : 0;
+
+    // compute required modifiers
+    item.m_required = 0;
+    if ((j & 1) != 0) {
+      item.m_required |= KeyModifierShift;
+    }
+    if ((j & 2) != 0) {
+      item.m_required |= KeyModifierAltGr;
+    }
+
+    item.m_generates = 0;
+    item.m_lock = false;
+    if (isModifier) {
+      // get flags for modifier keys
+      deskflow::KeyMap::initModifierKey(item);
+
+      // add mapping from X (unless we already have)
+      if (item.m_generates != 0) {
+        unsigned int bit = modifierButton->second;
+        if (m_modifierFromX[bit] == 0) {
+          m_modifierFromX[bit] = item.m_generates;
+          m_modifierToX[item.m_generates] = (1u << bit);
+        }
+      }
+    }
+
+    // add key
+    keyMap.addKeyEntry(item);
+    m_keyCodeFromKey.insert(std::make_pair(item.m_id, keycode));
+
+    // add other ways to synthesize the key
+    if ((j & 1) != 0) {
+      // add capslock version of key is sensitive to capslock
+      if (hasCasePair(keysyms[j], keysyms[j - 1], keysyms[j])) {
+        addEntryWithShiftReplaced(keyMap, item, KeyModifierCapsLock);
+      }
+
+      // add numlock version of key if sensitive to numlock
+      if (isKeypadKeysym(keysyms[j])) {
+        addEntryWithShiftReplaced(keyMap, item, KeyModifierNumLock);
+      }
+    }
+  }
 }
 
 #if HAVE_XKB_EXTENSION
 void XWindowsKeyState::updateKeysymMapXKB(deskflow::KeyMap &keyMap)
 {
-  static const XkbKTMapEntryRec defMapEntry = {
-      True, // active
-      0,    // level
-      {
-          0, // mods.mask
-          0, // mods.real_mods
-          0  // mods.vmods
-      }
-  };
-
   LOG_VERBOSE("xkb mapping");
 
   // find the number of groups
   int maxNumGroups = 0;
   for (int i = m_xkb->min_key_code; i <= m_xkb->max_key_code; ++i) {
-    int numGroups = XkbKeyNumGroups(m_xkb, static_cast<KeyCode>(i));
-    if (numGroups > maxNumGroups) {
-      maxNumGroups = numGroups;
-    }
+    maxNumGroups = std::max(maxNumGroups, static_cast<int>(XkbKeyNumGroups(m_xkb, static_cast<KeyCode>(i))));
   }
 
   // prepare map from X modifier to KeyModifierMask
@@ -589,13 +588,8 @@ void XWindowsKeyState::updateKeysymMapXKB(deskflow::KeyMap &keyMap)
   // prepare map from KeyID to KeyCode
   m_keyCodeFromKey.clear();
 
-  // Hack to deal with VMware.  When a VMware client grabs input the
-  // player clears out the X modifier map for whatever reason.  We're
-  // notified of the change and arrive here to discover that there
-  // are no modifiers at all.  Since this prevents the modifiers from
-  // working in the VMware client we'll use the last known good set
-  // of modifiers when there are no modifiers.  If there are modifiers
-  // we update the last known good set.
+  // Hack to deal with VMware, see getModifierButtons().  Here the last
+  // known good modifiers are looked up and saved per key in addGroupEntriesXKB().
   bool useLastGoodModifiers = !hasModifiersXKB();
   if (!useLastGoodModifiers) {
     m_lastGoodXKBModifiers.clear();
@@ -622,155 +616,7 @@ void XWindowsKeyState::updateKeysymMapXKB(deskflow::KeyMap &keyMap)
     // iterate over all groups
     for (int group = 0; group < maxNumGroups; ++group) {
       item.m_group = group;
-      int eGroup = getEffectiveGroup(keycode, group);
-
-      // get key info
-      const XkbKeyTypePtr type = XkbKeyKeyType(m_xkb, keycode, eGroup);
-
-      // set modifiers the item is sensitive to
-      item.m_sensitive = type->mods.mask;
-
-      // iterate over all shift levels for the button (including none)
-      for (int j = -1; j < type->map_count; ++j) {
-        const XkbKTMapEntryRec *mapEntry = ((j == -1) ? &defMapEntry : type->map + j);
-        if (!mapEntry->active) {
-          continue;
-        }
-        int level = mapEntry->level;
-
-        // set required modifiers for this item
-        item.m_required = mapEntry->mods.mask;
-        if ((item.m_required & LockMask) != 0 && j != -1 && type->preserve != nullptr &&
-            (type->preserve[j].mask & LockMask) != 0) {
-          // sensitive caps lock and we preserve caps-lock.
-          // preserving caps-lock means we Xlib functions would
-          // yield the capitialized KeySym so we'll adjust the
-          // level accordingly.
-          if ((level ^ 1) < type->num_levels) {
-            level ^= 1;
-          }
-        }
-
-        // get the keysym for this item
-        KeySym keysym = XkbKeySymEntry(m_xkb, keycode, level, eGroup);
-
-        // check for group change actions, locking modifiers, and
-        // modifier masks.
-        item.m_lock = false;
-        bool isModifier = false;
-        uint32_t modifierMask = m_xkb->map->modmap[keycode];
-        if (XkbKeyHasActions(m_xkb, keycode) == True) {
-          const XkbAction *action = XkbKeyActionEntry(m_xkb, keycode, level, eGroup);
-          if (action->type == XkbSA_SetMods || action->type == XkbSA_LockMods) {
-            isModifier = true;
-
-            // note toggles
-            item.m_lock = (action->type == XkbSA_LockMods);
-
-            // maybe use action's mask
-            if ((action->mods.flags & XkbSA_UseModMapMods) == 0) {
-              modifierMask = action->mods.mask;
-            }
-          } else if (action->type == XkbSA_SetGroup || action->type == XkbSA_LatchGroup ||
-                     action->type == XkbSA_LockGroup) {
-            // ignore group change key
-            continue;
-          }
-        }
-        level = mapEntry->level;
-
-        // VMware modifier hack
-        if (useLastGoodModifiers) {
-          XKBModifierMap::const_iterator k = m_lastGoodXKBModifiers.find(eGroup * 256 + keycode);
-          if (k != m_lastGoodXKBModifiers.end()) {
-            // Use last known good modifier
-            isModifier = true;
-            level = k->second.m_level;
-            modifierMask = k->second.m_mask;
-            item.m_lock = k->second.m_lock;
-          }
-        } else if (isModifier) {
-          // Save known good modifier
-          XKBModifierInfo &info = m_lastGoodXKBModifiers[eGroup * 256 + keycode];
-          info.m_level = level;
-          info.m_mask = modifierMask;
-          info.m_lock = item.m_lock;
-        }
-
-        // record the modifier mask for this key.  don't bother
-        // for keys that change the group.
-        item.m_generates = 0;
-        if (uint32_t modifierBit = XDGKeyUtil::getModifierBitForKeySym(keysym);
-            isModifier && modifierBit != kKeyModifierBitNone) {
-          item.m_generates = (1u << modifierBit);
-          for (int32_t j = 0; j < 8; ++j) {
-            // skip modifiers this key doesn't generate
-            if ((modifierMask & (1u << j)) == 0) {
-              continue;
-            }
-
-            // skip keys that map to a modifier that we've
-            // already seen using fewer modifiers.  that is
-            // if this key must combine with other modifiers
-            // and we know of a key that combines with fewer
-            // modifiers (or no modifiers) then prefer the
-            // other key.
-            if (level >= modifierLevel[8 * group + j]) {
-              continue;
-            }
-            modifierLevel[8 * group + j] = level;
-
-            // save modifier
-            m_modifierFromX[8 * group + j] |= (1u << modifierBit);
-            m_modifierToX.try_emplace(1u << modifierBit, 1u << j);
-          }
-        }
-
-        // handle special cases of just one keysym for the keycode
-        if (type->num_levels == 1) {
-          // if there are upper- and lowercase versions of the
-          // keysym then add both.
-          KeySym lKeysym;
-          KeySym uKeysym;
-          XConvertCase(keysym, &lKeysym, &uKeysym);
-          if (lKeysym != uKeysym) {
-            if (j != -1) {
-              continue;
-            }
-
-            item.m_sensitive |= ShiftMask | LockMask;
-
-            KeyID lKeyID = XDGKeyUtil::mapKeySymToKeyID(lKeysym);
-            KeyID uKeyID = XDGKeyUtil::mapKeySymToKeyID(uKeysym);
-            if (lKeyID == kKeyNone || uKeyID == kKeyNone) {
-              continue;
-            }
-
-            item.m_id = lKeyID;
-            item.m_required = 0;
-            keyMap.addKeyEntry(item);
-
-            item.m_id = uKeyID;
-            item.m_required = ShiftMask;
-            keyMap.addKeyEntry(item);
-            item.m_required = LockMask;
-            keyMap.addKeyEntry(item);
-
-            if (group == 0) {
-              m_keyCodeFromKey.insert(std::make_pair(lKeyID, keycode));
-              m_keyCodeFromKey.insert(std::make_pair(uKeyID, keycode));
-            }
-            continue;
-          }
-        }
-
-        // add entry
-        item.m_id = XDGKeyUtil::mapKeySymToKeyID(keysym);
-        keyMap.addKeyEntry(item);
-        if (group == 0) {
-          m_keyCodeFromKey.insert(std::make_pair(item.m_id, keycode));
-        }
-      }
+      addGroupEntriesXKB(keyMap, item, keycode, modifierLevel, useLastGoodModifiers);
     }
   }
 
@@ -779,6 +625,188 @@ void XWindowsKeyState::updateKeysymMapXKB(deskflow::KeyMap &keyMap)
 
   // allow composition across groups
   keyMap.allowGroupSwitchDuringCompose();
+}
+
+void XWindowsKeyState::addGroupEntriesXKB(
+    deskflow::KeyMap &keyMap, deskflow::KeyMap::KeyItem &item, KeyCode keycode, std::vector<int> &modifierLevel,
+    bool useLastGoodModifiers
+)
+{
+  static const XkbKTMapEntryRec defMapEntry = {
+      True, // active
+      0,    // level
+      {
+          0, // mods.mask
+          0, // mods.real_mods
+          0  // mods.vmods
+      }
+  };
+
+  const int group = item.m_group;
+  int eGroup = getEffectiveGroup(keycode, group);
+
+  // get key info
+  const XkbKeyTypePtr type = XkbKeyKeyType(m_xkb, keycode, eGroup);
+
+  // set modifiers the item is sensitive to
+  item.m_sensitive = type->mods.mask;
+
+  // iterate over all shift levels for the button (including none)
+  for (int j = -1; j < type->map_count; ++j) {
+    const XkbKTMapEntryRec *mapEntry = ((j == -1) ? &defMapEntry : type->map + j);
+    if (!mapEntry->active) {
+      continue;
+    }
+    int level = mapEntry->level;
+
+    // set required modifiers for this item
+    item.m_required = mapEntry->mods.mask;
+    if ((item.m_required & LockMask) != 0 && j != -1 && type->preserve != nullptr &&
+        (type->preserve[j].mask & LockMask) != 0) {
+      // sensitive caps lock and we preserve caps-lock.
+      // preserving caps-lock means we Xlib functions would
+      // yield the capitialized KeySym so we'll adjust the
+      // level accordingly.
+      if ((level ^ 1) < type->num_levels) {
+        level ^= 1;
+      }
+    }
+
+    // get the keysym for this item
+    KeySym keysym = XkbKeySymEntry(m_xkb, keycode, level, eGroup);
+
+    // check for group change actions, locking modifiers, and
+    // modifier masks.
+    item.m_lock = false;
+    bool isModifier = false;
+    uint32_t modifierMask = m_xkb->map->modmap[keycode];
+    if (XkbKeyHasActions(m_xkb, keycode) == True) {
+      const XkbAction *action = XkbKeyActionEntry(m_xkb, keycode, level, eGroup);
+      if (action->type == XkbSA_SetMods || action->type == XkbSA_LockMods) {
+        isModifier = true;
+
+        // note toggles
+        item.m_lock = (action->type == XkbSA_LockMods);
+
+        // maybe use action's mask
+        if ((action->mods.flags & XkbSA_UseModMapMods) == 0) {
+          modifierMask = action->mods.mask;
+        }
+      } else if (action->type == XkbSA_SetGroup || action->type == XkbSA_LatchGroup ||
+                 action->type == XkbSA_LockGroup) {
+        // ignore group change key
+        continue;
+      }
+    }
+    level = mapEntry->level;
+
+    // VMware modifier hack
+    const uint32_t lastGoodKey = eGroup * 256 + keycode;
+    if (useLastGoodModifiers) {
+      if (auto k = m_lastGoodXKBModifiers.find(lastGoodKey); k != m_lastGoodXKBModifiers.end()) {
+        // Use last known good modifier
+        isModifier = true;
+        level = k->second.m_level;
+        modifierMask = k->second.m_mask;
+        item.m_lock = k->second.m_lock;
+      }
+    } else if (isModifier) {
+      // Save known good modifier
+      XKBModifierInfo &info = m_lastGoodXKBModifiers[lastGoodKey];
+      info.m_level = level;
+      info.m_mask = modifierMask;
+      info.m_lock = item.m_lock;
+    }
+
+    // record the modifier mask for this key.  don't bother
+    // for keys that change the group.
+    item.m_generates = 0;
+    if (uint32_t modifierBit = XDGKeyUtil::getModifierBitForKeySym(keysym);
+        isModifier && modifierBit != kKeyModifierBitNone) {
+      item.m_generates = (1u << modifierBit);
+      recordModifierXKB(modifierBit, modifierMask, level, group, modifierLevel);
+    }
+
+    // handle special cases of just one keysym for the keycode
+    if (type->num_levels == 1 && addCaseEntriesXKB(keyMap, item, keysym, keycode, j == -1)) {
+      continue;
+    }
+
+    // add entry
+    item.m_id = XDGKeyUtil::mapKeySymToKeyID(keysym);
+    keyMap.addKeyEntry(item);
+    if (group == 0) {
+      m_keyCodeFromKey.insert(std::make_pair(item.m_id, keycode));
+    }
+  }
+}
+
+void XWindowsKeyState::recordModifierXKB(
+    uint32_t modifierBit, uint32_t modifierMask, int level, int group, std::vector<int> &modifierLevel
+)
+{
+  for (int32_t j = 0; j < 8; ++j) {
+    // skip modifiers this key doesn't generate
+    if ((modifierMask & (1u << j)) == 0) {
+      continue;
+    }
+
+    // skip keys that map to a modifier that we've
+    // already seen using fewer modifiers.  that is
+    // if this key must combine with other modifiers
+    // and we know of a key that combines with fewer
+    // modifiers (or no modifiers) then prefer the
+    // other key.
+    if (level >= modifierLevel[8 * group + j]) {
+      continue;
+    }
+    modifierLevel[8 * group + j] = level;
+
+    // save modifier
+    m_modifierFromX[8 * group + j] |= (1u << modifierBit);
+    m_modifierToX.try_emplace(1u << modifierBit, 1u << j);
+  }
+}
+
+bool XWindowsKeyState::addCaseEntriesXKB(
+    deskflow::KeyMap &keyMap, deskflow::KeyMap::KeyItem &item, KeySym keysym, KeyCode keycode, bool isDefaultEntry
+)
+{
+  // if there are upper- and lowercase versions of the
+  // keysym then add both.
+  KeySym lKeysym;
+  KeySym uKeysym;
+  XConvertCase(keysym, &lKeysym, &uKeysym);
+  if (lKeysym == uKeysym) {
+    return false;
+  }
+  if (!isDefaultEntry) {
+    return true;
+  }
+
+  item.m_sensitive |= ShiftMask | LockMask;
+
+  KeyID lKeyID = XDGKeyUtil::mapKeySymToKeyID(lKeysym);
+  KeyID uKeyID = XDGKeyUtil::mapKeySymToKeyID(uKeysym);
+  if (lKeyID == kKeyNone || uKeyID == kKeyNone) {
+    return true;
+  }
+
+  item.m_id = lKeyID;
+  item.m_required = 0;
+  keyMap.addKeyEntry(item);
+
+  item.m_id = uKeyID;
+  item.m_required = ShiftMask;
+  keyMap.addKeyEntry(item);
+  item.m_required = LockMask;
+  keyMap.addKeyEntry(item);
+
+  if (item.m_group == 0) {
+    m_keyCodeFromKey.insert(std::make_pair(lKeyID, keycode));
+    m_keyCodeFromKey.insert(std::make_pair(uKeyID, keycode));
+  }
+  return true;
 }
 #endif
 

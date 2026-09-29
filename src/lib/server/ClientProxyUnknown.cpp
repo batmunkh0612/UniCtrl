@@ -25,9 +25,16 @@
 #include "server/ClientProxy1_8.h"
 #include "server/Server.h"
 
+#include <algorithm>
+
 //
 // ClientProxyUnknown
 //
+
+bool ClientProxyUnknown::isValidName(const std::string &name)
+{
+  return !name.empty() && std::ranges::none_of(name, [](unsigned char c) { return c < 0x20 || c == 0x7f || c == ','; });
+}
 
 ClientProxyUnknown::ClientProxyUnknown(deskflow::IStream *stream, double timeout, Server *server, IEventQueue *events)
     : m_stream(stream),
@@ -41,10 +48,9 @@ ClientProxyUnknown::ClientProxyUnknown(deskflow::IStream *stream, double timeout
   addStreamHandlers();
 
   const auto protocol = m_server->protocolString();
-  const auto helloMessage = protocol + kMsgHelloArgs;
 
   LOG_INFO("saying hello as %s, protocol v%d.%d", protocol.c_str(), kProtocolMajorVersion, kProtocolMinorVersion);
-  ProtocolUtil::writef(m_stream, helloMessage.c_str(), kProtocolMajorVersion, kProtocolMinorVersion);
+  ProtocolUtil::writef(m_stream, kMsgHello, protocol, kProtocolMajorVersion, kProtocolMinorVersion);
 }
 
 ClientProxyUnknown::~ClientProxyUnknown()
@@ -202,11 +208,19 @@ void ClientProxyUnknown::handleData()
     }
 
     // parse the reply to hello
-    int16_t major;
-    int16_t minor;
-    if (std::string protocolName; !ProtocolUtil::readf(m_stream, kMsgHelloBack, &protocolName, &major, &minor, &name)) {
+    int16_t major = 0;
+    int16_t minor = 0;
+    std::string helloName;
+    if (std::string protocolName;
+        !ProtocolUtil::readf(m_stream, kMsgHelloBack, &protocolName, &major, &minor, &helloName)) {
       throw BadClientException();
     }
+
+    // the name ends up in logs and in the GUI IPC, which is newline-delimited and joins client names with commas
+    if (!isValidName(helloName)) {
+      throw BadClientException();
+    }
+    name = helloName;
 
     // disallow invalid version numbers
     if (major <= 0 || minor < 0) {

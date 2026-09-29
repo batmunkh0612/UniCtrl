@@ -14,6 +14,7 @@
 #include <mutex>
 #include <poll.h>
 #include <sys/socket.h>
+#include <utility>
 
 #define ARCH_NETWORK ArchNetworkBSD
 #define TYPED_ADDR(type_, addr_) (reinterpret_cast<type_ *>(&addr_->m_addr))
@@ -58,7 +59,7 @@ public:
     virtual void testCancelThread();
   };
 
-  explicit ArchNetworkBSD(std::shared_ptr<Deps> deps = std::make_shared<Deps>()) : m_pDeps(deps)
+  explicit ArchNetworkBSD(std::shared_ptr<Deps> deps = std::make_shared<Deps>()) : m_pDeps(std::move(deps))
   {
   }
   ArchNetworkBSD(ArchNetworkBSD const &) = delete;
@@ -109,4 +110,6 @@ private:
 
   std::shared_ptr<Deps> m_pDeps;
   std::mutex m_mutex;
+  // separate from m_mutex, which is held across blocking DNS lookups
+  std::mutex m_unblockPipeMutex;
 };

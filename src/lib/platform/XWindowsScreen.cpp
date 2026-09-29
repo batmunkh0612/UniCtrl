@@ -15,7 +15,6 @@
 #include "base/Log.h"
 #include "base/Stopwatch.h"
 #include "deskflow/App.h"
-#include "deskflow/ClientApp.h"
 #include "deskflow/Clipboard.h"
 #include "deskflow/KeyMap.h"
 #include "deskflow/ScreenException.h"
@@ -30,8 +29,10 @@
 #include <X11/X.h>
 #include <X11/Xutil.h>
 #include <algorithm>
+#include <bit>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 #define XK_MISCELLANY
 #define XK_XKB_KEYS
 #include <X11/keysymdef.h>
@@ -103,11 +104,12 @@ XWindowsScreen::XWindowsScreen(const char *displayName, bool isPrimary, IEventQu
     m_root = DefaultRootWindow(m_display);
     saveShape();
     m_window = openWindow();
-    m_screensaver = new XWindowsScreenSaver(m_display, m_window, getEventTarget(), events);
-    m_keyState = new XWindowsKeyState(m_display, m_xkb, events, m_keyMap);
+    m_screensaver = std::make_unique<XWindowsScreenSaver>(m_display, m_window, getEventTarget(), events);
+    m_keyState = std::make_unique<XWindowsKeyState>(m_display, m_xkb, events, m_keyMap);
     LOG_DEBUG("screen shape: %d,%d %dx%d %s", m_x, m_y, m_w, m_h, m_xinerama ? "(xinerama)" : "");
     LOG_DEBUG("window is 0x%08x", m_window);
   } catch (...) {
+    m_screensaver.reset();
     if (m_display != nullptr) {
       XCloseDisplay(m_display);
     }
@@ -141,7 +143,7 @@ XWindowsScreen::XWindowsScreen(const char *displayName, bool isPrimary, IEventQu
 
   // initialize the clipboards
   for (ClipboardID id = 0; id < kClipboardEnd; ++id) {
-    m_clipboard[id] = new XWindowsClipboard(m_display, m_window, id);
+    m_clipboard[id] = std::make_unique<XWindowsClipboard>(m_display, m_window, id);
   }
 
   // install event handlers
@@ -160,13 +162,11 @@ XWindowsScreen::~XWindowsScreen()
 
   m_events->adoptBuffer(nullptr);
   m_events->removeHandler(EventTypes::System, m_events->getSystemTarget());
-  for (auto clipboard : m_clipboard) {
-    delete clipboard;
+  for (auto &clipboard : m_clipboard) {
+    clipboard.reset();
   }
-  delete m_keyState;
-  delete m_screensaver;
-  m_keyState = nullptr;
-  m_screensaver = nullptr;
+  m_keyState.reset();
+  m_screensaver.reset();
   if (m_display != nullptr) {
     // FIXME -- is it safe to clean up the IC and IM without a display?
     if (m_ic != nullptr) {
@@ -189,7 +189,6 @@ void XWindowsScreen::enable()
     // get the keyboard control state
     XKeyboardState keyControl;
     XGetKeyboardControl(m_display, &keyControl);
-    m_autoRepeat = (keyControl.global_auto_repeat == AutoRepeatModeOn);
     m_keyState->setAutoRepeat(keyControl);
 
     // move hider window under the cursor center
@@ -214,11 +213,6 @@ void XWindowsScreen::disable()
   // unmap the hider/grab window.  this also ungrabs the mouse and
   // keyboard if they're grabbed.
   XUnmapWindow(m_display, m_window);
-
-  // restore auto-repeat state
-  if (!m_isPrimary && m_autoRepeat) {
-    // XAutoRepeatOn(m_display);
-  }
 }
 
 void XWindowsScreen::enter()
@@ -253,22 +247,11 @@ void XWindowsScreen::enter()
   // keyboard if they're grabbed.
   XUnmapWindow(m_display, m_window);
 
-  // maybe call this if entering for the screensaver
-  // set keyboard focus to root window.  the screensaver should then
-  // pick up key events for when the user enters a password to unlock.
-  // XSetInputFocus(m_display, PointerRoot, PointerRoot, CurrentTime);
-
   if (!m_isPrimary) {
     // get the keyboard control state
     XKeyboardState keyControl;
     XGetKeyboardControl(m_display, &keyControl);
-    m_autoRepeat = (keyControl.global_auto_repeat == AutoRepeatModeOn);
     m_keyState->setAutoRepeat(keyControl);
-
-    // turn off auto-repeat.  we do this so fake key press events don't
-    // cause the local server to generate their own auto-repeats of
-    // those keys.
-    // XAutoRepeatOff(m_display);
   }
 
   // now on screen
@@ -287,15 +270,6 @@ bool XWindowsScreen::canLeave()
 void XWindowsScreen::leave()
 {
   if (!m_isPrimary) {
-    // restore the previous keyboard auto-repeat state.  if the user
-    // changed the auto-repeat configuration while on the client then
-    // that state is lost.  that's because we can't get notified by
-    // the X server when the auto-repeat configuration is changed so
-    // we can't track the desired configuration.
-    if (m_autoRepeat) {
-      // XAutoRepeatOn(m_display);
-    }
-
     // move hider window under the cursor center
     XMoveWindow(m_display, m_window, m_xCenter, m_yCenter);
   }
@@ -351,7 +325,7 @@ bool XWindowsScreen::setClipboard(ClipboardID id, const IClipboard *clipboard)
 
   if (clipboard != nullptr) {
     // save clipboard data
-    return Clipboard::copy(m_clipboard[id], clipboard, timestamp);
+    return Clipboard::copy(m_clipboard[id].get(), clipboard, timestamp);
   } else {
     // assert clipboard ownership
     if (!m_clipboard[id]->open(timestamp)) {
@@ -449,7 +423,7 @@ bool XWindowsScreen::getClipboard(ClipboardID id, IClipboard *clipboard) const
   Time timestamp = XWindowsUtil::getCurrentTime(m_display, m_clipboard[id]->getWindow());
 
   // copy the clipboard
-  return Clipboard::copy(clipboard, m_clipboard[id], timestamp);
+  return Clipboard::copy(clipboard, m_clipboard[id].get(), timestamp);
 }
 
 void XWindowsScreen::getShape(int32_t &x, int32_t &y, int32_t &w, int32_t &h) const
@@ -554,121 +528,9 @@ uint32_t XWindowsScreen::registerHotKey(KeyID key, KeyModifierMask mask)
   {
     XWindowsUtil::ErrorLock lock(m_display, &err);
     if (key == kKeyNone) {
-      static const KeyModifierMask s_hotKeyModifiers[] = {
-          KeyModifierShift, KeyModifierControl, KeyModifierAlt, KeyModifierMeta, KeyModifierSuper
-      };
-
-      XModifierKeymap *modKeymap = XGetModifierMapping(m_display);
-      for (size_t j = 0; j < std::size(s_hotKeyModifiers) && !err; ++j) {
-        // skip modifier if not in mask
-        if ((mask & s_hotKeyModifiers[j]) == 0) {
-          continue;
-        }
-
-        // skip with error if we can't map remaining modifiers
-        unsigned int modifiers2;
-        if (KeyModifierMask mask2 = (mask & ~s_hotKeyModifiers[j]); !m_keyState->mapModifiersToX(mask2, modifiers2)) {
-          err = true;
-          continue;
-        }
-
-        // compute modifier index for modifier.  there should be
-        // exactly one X modifier missing
-        int index;
-        switch (modifiers ^ modifiers2) {
-        case ShiftMask:
-          index = ShiftMapIndex;
-          break;
-
-        case LockMask:
-          index = LockMapIndex;
-          break;
-
-        case ControlMask:
-          index = ControlMapIndex;
-          break;
-
-        case Mod1Mask:
-          index = Mod1MapIndex;
-          break;
-
-        case Mod2Mask:
-          index = Mod2MapIndex;
-          break;
-
-        case Mod3Mask:
-          index = Mod3MapIndex;
-          break;
-
-        case Mod4Mask:
-          index = Mod4MapIndex;
-          break;
-
-        case Mod5Mask:
-          index = Mod5MapIndex;
-          break;
-
-        default:
-          err = true;
-          continue;
-        }
-
-        // grab each key for the modifier
-        const KeyCode *modifiermap = modKeymap->modifiermap + index * modKeymap->max_keypermod;
-        for (int k = 0; k < modKeymap->max_keypermod && !err; ++k) {
-          KeyCode code = modifiermap[k];
-          if (modifiermap[k] != 0) {
-            XGrabKey(m_display, code, modifiers2, m_root, False, GrabModeAsync, GrabModeAsync);
-            if (!err) {
-              hotKeys.push_back(std::make_pair(code, modifiers2));
-              m_hotKeyToIDMap[HotKeyItem(code, modifiers2)] = id;
-            }
-          }
-        }
-      }
-      XFreeModifiermap(modKeymap);
-    }
-
-    // a non-modifier key must be insensitive to CapsLock, NumLock and
-    // ScrollLock, so we have to grab the key with every combination of
-    // those.
-    else {
-      // collect available toggle modifiers
-      unsigned int modifier;
-      unsigned int toggleModifiers[3];
-      size_t numToggleModifiers = 0;
-      if (m_keyState->mapModifiersToX(KeyModifierCapsLock, modifier)) {
-        toggleModifiers[numToggleModifiers++] = modifier;
-      }
-      if (m_keyState->mapModifiersToX(KeyModifierNumLock, modifier)) {
-        toggleModifiers[numToggleModifiers++] = modifier;
-      }
-      if (m_keyState->mapModifiersToX(KeyModifierScrollLock, modifier)) {
-        toggleModifiers[numToggleModifiers++] = modifier;
-      }
-
-      for (auto j = keycodes.begin(); j != keycodes.end() && !err; ++j) {
-        for (size_t i = 0; i < (1u << numToggleModifiers); ++i) {
-          // add toggle modifiers for index i
-          unsigned int tmpModifiers = modifiers;
-          if ((i & 1) != 0) {
-            tmpModifiers |= toggleModifiers[0];
-          }
-          if ((i & 2) != 0) {
-            tmpModifiers |= toggleModifiers[1];
-          }
-          if ((i & 4) != 0) {
-            tmpModifiers |= toggleModifiers[2];
-          }
-
-          // add grab
-          XGrabKey(m_display, *j, tmpModifiers, m_root, False, GrabModeAsync, GrabModeAsync);
-          if (!err) {
-            hotKeys.push_back(std::make_pair(*j, tmpModifiers));
-            m_hotKeyToIDMap[HotKeyItem(*j, tmpModifiers)] = id;
-          }
-        }
-      }
+      grabModifierHotKey(mask, modifiers, id, hotKeys, err);
+    } else {
+      grabKeyHotKey(keycodes, modifiers, id, hotKeys, err);
     }
   }
 
@@ -681,18 +543,96 @@ uint32_t XWindowsScreen::registerHotKey(KeyID key, KeyModifierMask mask)
 
     m_oldHotKeyIDs.push_back(id);
     m_hotKeys.erase(id);
-    LOG(
-        (CLOG_WARN "failed to register hotkey %s (id=%04x mask=%04x)", deskflow::KeyMap::formatKey(key, mask).c_str(),
-         key, mask)
+    LOG_WARN(
+        "failed to register hotkey %s (id=%04x mask=%04x)", deskflow::KeyMap::formatKey(key, mask).c_str(), key, mask
     );
     return 0;
   }
 
-  LOG(
-      (CLOG_DEBUG "registered hotkey %s (id=%04x mask=%04x) as id=%d", deskflow::KeyMap::formatKey(key, mask).c_str(),
-       key, mask, id)
+  LOG_DEBUG(
+      "registered hotkey %s (id=%04x mask=%04x) as id=%d", deskflow::KeyMap::formatKey(key, mask).c_str(), key, mask, id
   );
   return id;
+}
+
+void XWindowsScreen::grabModifierHotKey(
+    KeyModifierMask mask, unsigned int modifiers, uint32_t id, HotKeyList &hotKeys, bool &err
+)
+{
+  static const KeyModifierMask s_hotKeyModifiers[] = {
+      KeyModifierShift, KeyModifierControl, KeyModifierAlt, KeyModifierMeta, KeyModifierSuper
+  };
+
+  XModifierKeymap *modKeymap = XGetModifierMapping(m_display);
+  for (size_t j = 0; j < std::size(s_hotKeyModifiers) && !err; ++j) {
+    // skip modifier if not in mask
+    if ((mask & s_hotKeyModifiers[j]) == 0) {
+      continue;
+    }
+
+    // skip with error if we can't map remaining modifiers
+    unsigned int modifiers2;
+    if (KeyModifierMask mask2 = (mask & ~s_hotKeyModifiers[j]); !m_keyState->mapModifiersToX(mask2, modifiers2)) {
+      err = true;
+      continue;
+    }
+
+    // compute modifier index for modifier.  there should be
+    // exactly one X modifier missing.  X numbers the modifier
+    // map by bit, from ShiftMapIndex (ShiftMask) to Mod5MapIndex (Mod5Mask).
+    const unsigned int missing = modifiers ^ modifiers2;
+    if (!std::has_single_bit(missing) || missing > Mod5Mask) {
+      err = true;
+      continue;
+    }
+    const int index = std::countr_zero(missing);
+
+    // grab each key for the modifier
+    const KeyCode *modifiermap = modKeymap->modifiermap + index * modKeymap->max_keypermod;
+    for (int k = 0; k < modKeymap->max_keypermod && !err; ++k) {
+      if (modifiermap[k] != 0) {
+        grabHotKey(modifiermap[k], modifiers2, id, hotKeys, err);
+      }
+    }
+  }
+  XFreeModifiermap(modKeymap);
+}
+
+void XWindowsScreen::grabKeyHotKey(
+    const std::vector<int> &keycodes, unsigned int modifiers, uint32_t id, HotKeyList &hotKeys, const bool &err
+)
+{
+  // a non-modifier key must be insensitive to CapsLock, NumLock and
+  // ScrollLock, so we have to grab the key with every combination of
+  // those.
+  std::vector<unsigned int> toggleModifiers;
+  for (KeyModifierMask toggle : {KeyModifierCapsLock, KeyModifierNumLock, KeyModifierScrollLock}) {
+    if (unsigned int modifier; m_keyState->mapModifiersToX(toggle, modifier)) {
+      toggleModifiers.push_back(modifier);
+    }
+  }
+
+  for (auto j = keycodes.begin(); j != keycodes.end() && !err; ++j) {
+    for (size_t i = 0; i < (1u << toggleModifiers.size()); ++i) {
+      // add toggle modifiers for index i
+      unsigned int tmpModifiers = modifiers;
+      for (size_t k = 0; k < toggleModifiers.size(); ++k) {
+        if ((i & (1u << k)) != 0) {
+          tmpModifiers |= toggleModifiers[k];
+        }
+      }
+      grabHotKey(*j, tmpModifiers, id, hotKeys, err);
+    }
+  }
+}
+
+void XWindowsScreen::grabHotKey(int keycode, unsigned int modifiers, uint32_t id, HotKeyList &hotKeys, const bool &err)
+{
+  XGrabKey(m_display, keycode, modifiers, m_root, False, GrabModeAsync, GrabModeAsync);
+  if (!err) {
+    hotKeys.push_back(std::make_pair(keycode, modifiers));
+    m_hotKeyToIDMap[HotKeyItem(keycode, modifiers)] = id;
+  }
 }
 
 void XWindowsScreen::unregisterHotKey(uint32_t id)
@@ -726,12 +666,16 @@ void XWindowsScreen::unregisterHotKey(uint32_t id)
 
 void XWindowsScreen::fakeInputBegin()
 {
-  // FIXME -- not implemented
+  // synthesized input is not told apart from user input on this platform
+  static bool s_logged = false;
+  if (!std::exchange(s_logged, true)) {
+    LOG_DEBUG("suppressing synthesized input on the primary screen is not supported");
+  }
 }
 
 void XWindowsScreen::fakeInputEnd()
 {
-  // FIXME -- not implemented
+  // nothing to undo, see fakeInputBegin()
 }
 
 int32_t XWindowsScreen::getJumpZoneSize() const
@@ -1073,7 +1017,7 @@ void XWindowsScreen::sendClipboardEvent(EventTypes type, ClipboardID id)
 
 IKeyState *XWindowsScreen::getKeyState() const
 {
-  return m_keyState;
+  return m_keyState.get();
 }
 
 Bool XWindowsScreen::findKeyEvent(Display *, XEvent *xevent, XPointer arg)
@@ -1092,68 +1036,13 @@ void XWindowsScreen::handleSystemEvent(const Event &event)
 
   // update key state
   bool isRepeat = false;
-  if (m_isPrimary) {
-    if (xevent->type == KeyRelease) {
-      // check if this is a key repeat by getting the next
-      // KeyPress event that has the same key and time as
-      // this release event, if any.  first prepare the
-      // filter info.
-      KeyEventFilter filter;
-      filter.m_event = KeyPress;
-      filter.m_window = xevent->xkey.window;
-      filter.m_time = xevent->xkey.time;
-      filter.m_keycode = xevent->xkey.keycode;
-      XEvent xevent2;
-      isRepeat = (XCheckIfEvent(m_display, &xevent2, &XWindowsScreen::findKeyEvent, (XPointer)&filter) == True);
-    }
-
-    if (xevent->type == KeyPress || xevent->type == KeyRelease) {
-      if (xevent->xkey.window == m_root) {
-        // this is a hot key
-        onHotKey(xevent->xkey, isRepeat);
-        return;
-      } else if (!m_isOnScreen && onHotKey(xevent->xkey, isRepeat)) {
-        return;
-      }
-
-      bool down = (isRepeat || xevent->type == KeyPress);
-      KeyModifierMask state = m_keyState->mapModifiersFromX(xevent->xkey.state);
-      m_keyState->onKey(xevent->xkey.keycode, down, state);
-    }
+  if (m_isPrimary && updatePrimaryKeyState(xevent, isRepeat)) {
+    return;
   }
 
   // let input methods try to handle event first
-  if (m_ic != nullptr) {
-    // XFilterEvent() may eat the event and generate a new KeyPress
-    // event with a keycode of 0 because there isn't an actual key
-    // associated with the keysym.  but the KeyRelease may pass
-    // through XFilterEvent() and keep its keycode.  this means
-    // there's a mismatch between KeyPress and KeyRelease keycodes.
-    // since we use the keycode on the client to detect when a key
-    // is released this won't do.  so we remember the keycode on
-    // the most recent KeyPress (and clear it on a matching
-    // KeyRelease) so we have a keycode for a synthesized KeyPress.
-    if (xevent->type == KeyPress && xevent->xkey.keycode != 0) {
-      m_lastKeycode = xevent->xkey.keycode;
-    } else if (xevent->type == KeyRelease && xevent->xkey.keycode == m_lastKeycode) {
-      m_lastKeycode = 0;
-    }
-
-    // now filter the event
-    if (XFilterEvent(xevent, DefaultRootWindow(m_display))) {
-      if (xevent->type == KeyPress) {
-        // add filtered presses to the filtered list
-        m_filtered.insert(m_lastKeycode);
-      }
-      return;
-    }
-
-    // discard matching key releases for key presses that were
-    // filtered and remove them from our filtered list.
-    else if (xevent->type == KeyRelease && m_filtered.contains(xevent->xkey.keycode)) {
-      m_filtered.erase(xevent->xkey.keycode);
-      return;
-    }
+  if (m_ic != nullptr && filterInputMethodEvent(xevent)) {
+    return;
   }
 
   // let screen saver have a go
@@ -1163,29 +1052,8 @@ void XWindowsScreen::handleSystemEvent(const Event &event)
   }
 
 #ifdef HAVE_XI2
-  if (m_xi2detected) {
-    // Process RawMotion
-    auto *cookie = &xevent->xcookie;
-    if (XGetEventData(m_display, cookie) && cookie->type == GenericEvent && cookie->extension == xi_opcode) {
-      if (cookie->evtype == XI_RawMotion) {
-        // Get current pointer's position
-        XMotionEvent xmotion;
-        xmotion.type = MotionNotify;
-        xmotion.send_event = False; // Raw motion
-        xmotion.display = m_display;
-        xmotion.window = m_window;
-        /* xmotion's time, state and is_hint are not used */
-        unsigned int msk;
-        xmotion.same_screen = XQueryPointer(
-            m_display, m_root, &xmotion.root, &xmotion.subwindow, &xmotion.x_root, &xmotion.y_root, &xmotion.x,
-            &xmotion.y, &msk
-        );
-        onMouseMove(xmotion);
-        XFreeEventData(m_display, cookie);
-        return;
-      }
-      XFreeEventData(m_display, cookie);
-    }
+  if (m_xi2detected && handleRawMotion(xevent)) {
+    return;
   }
 #endif
 
@@ -1209,6 +1077,157 @@ void XWindowsScreen::handleSystemEvent(const Event &event)
     }
     break;
 
+  case SelectionClear:
+  case SelectionNotify:
+  case SelectionRequest:
+  case PropertyNotify:
+  case DestroyNotify:
+    handleSelectionEvent(xevent);
+    break;
+
+  case KeyPress:
+    if (m_isPrimary) {
+      onKeyPress(xevent->xkey);
+    }
+    break;
+
+  case KeyRelease:
+    if (m_isPrimary) {
+      onKeyRelease(xevent->xkey, isRepeat);
+    }
+    break;
+
+  case ButtonPress:
+    if (m_isPrimary) {
+      onMousePress(xevent->xbutton);
+    }
+    break;
+
+  case ButtonRelease:
+    if (m_isPrimary) {
+      onMouseRelease(xevent->xbutton);
+    }
+    break;
+
+  case MotionNotify:
+    if (m_isPrimary) {
+      onMouseMove(xevent->xmotion);
+    }
+    break;
+
+  case ConfigureNotify:
+    if (!m_isPrimary && xevent->xconfigure.window == m_root) {
+      setShape(xevent->xconfigure.width, xevent->xconfigure.height);
+      sendEvent(EventTypes::ScreenShapeChanged);
+    }
+    break;
+
+  default:
+    handleExtensionEvent(xevent);
+    break;
+  }
+}
+
+bool XWindowsScreen::updatePrimaryKeyState(XEvent *xevent, bool &isRepeat)
+{
+  if (xevent->type == KeyRelease) {
+    // check if this is a key repeat by getting the next
+    // KeyPress event that has the same key and time as
+    // this release event, if any.  first prepare the
+    // filter info.
+    KeyEventFilter filter;
+    filter.m_event = KeyPress;
+    filter.m_window = xevent->xkey.window;
+    filter.m_time = xevent->xkey.time;
+    filter.m_keycode = xevent->xkey.keycode;
+    XEvent xevent2;
+    isRepeat = (XCheckIfEvent(m_display, &xevent2, &XWindowsScreen::findKeyEvent, (XPointer)&filter) == True);
+  }
+
+  if (xevent->type == KeyPress || xevent->type == KeyRelease) {
+    if (xevent->xkey.window == m_root) {
+      // this is a hot key
+      onHotKey(xevent->xkey, isRepeat);
+      return true;
+    } else if (!m_isOnScreen && onHotKey(xevent->xkey, isRepeat)) {
+      return true;
+    }
+
+    bool down = (isRepeat || xevent->type == KeyPress);
+    KeyModifierMask state = m_keyState->mapModifiersFromX(xevent->xkey.state);
+    m_keyState->onKey(xevent->xkey.keycode, down, state);
+  }
+  return false;
+}
+
+bool XWindowsScreen::filterInputMethodEvent(XEvent *xevent)
+{
+  // XFilterEvent() may eat the event and generate a new KeyPress
+  // event with a keycode of 0 because there isn't an actual key
+  // associated with the keysym.  but the KeyRelease may pass
+  // through XFilterEvent() and keep its keycode.  this means
+  // there's a mismatch between KeyPress and KeyRelease keycodes.
+  // since we use the keycode on the client to detect when a key
+  // is released this won't do.  so we remember the keycode on
+  // the most recent KeyPress (and clear it on a matching
+  // KeyRelease) so we have a keycode for a synthesized KeyPress.
+  if (xevent->type == KeyPress && xevent->xkey.keycode != 0) {
+    m_lastKeycode = xevent->xkey.keycode;
+  } else if (xevent->type == KeyRelease && xevent->xkey.keycode == m_lastKeycode) {
+    m_lastKeycode = 0;
+  }
+
+  // now filter the event
+  if (XFilterEvent(xevent, DefaultRootWindow(m_display))) {
+    if (xevent->type == KeyPress) {
+      // add filtered presses to the filtered list
+      m_filtered.insert(m_lastKeycode);
+    }
+    return true;
+  }
+
+  // discard matching key releases for key presses that were
+  // filtered and remove them from our filtered list.
+  if (xevent->type == KeyRelease && m_filtered.contains(xevent->xkey.keycode)) {
+    m_filtered.erase(xevent->xkey.keycode);
+    return true;
+  }
+  return false;
+}
+
+#ifdef HAVE_XI2
+bool XWindowsScreen::handleRawMotion(XEvent *xevent)
+{
+  auto *cookie = &xevent->xcookie;
+  if (!XGetEventData(m_display, cookie) || cookie->type != GenericEvent || cookie->extension != xi_opcode) {
+    return false;
+  }
+
+  bool handled = false;
+  if (cookie->evtype == XI_RawMotion) {
+    // Get current pointer's position
+    XMotionEvent xmotion;
+    xmotion.type = MotionNotify;
+    xmotion.send_event = False; // Raw motion
+    xmotion.display = m_display;
+    xmotion.window = m_window;
+    /* xmotion's time, state and is_hint are not used */
+    unsigned int msk;
+    xmotion.same_screen = XQueryPointer(
+        m_display, m_root, &xmotion.root, &xmotion.subwindow, &xmotion.x_root, &xmotion.y_root, &xmotion.x, &xmotion.y,
+        &msk
+    );
+    onMouseMove(xmotion);
+    handled = true;
+  }
+  XFreeEventData(m_display, cookie);
+  return handled;
+}
+#endif
+
+void XWindowsScreen::handleSelectionEvent(XEvent *xevent)
+{
+  switch (xevent->type) {
   case SelectionClear: {
     // we just lost the selection.  that means someone else
     // grabbed the selection so this screen is now the
@@ -1217,7 +1236,6 @@ void XWindowsScreen::handleSystemEvent(const Event &event)
     if (id != kClipboardEnd) {
       m_clipboard[id]->lost(xevent->xselectionclear.time);
       sendClipboardEvent(EventTypes::ClipboardGrabbed, id);
-      return;
     }
   } break;
 
@@ -1239,7 +1257,6 @@ void XWindowsScreen::handleSystemEvent(const Event &event)
           xevent->xselectionrequest.owner, xevent->xselectionrequest.requestor, xevent->xselectionrequest.target,
           xevent->xselectionrequest.time, xevent->xselectionrequest.property
       );
-      return;
     }
   } break;
 
@@ -1256,93 +1273,59 @@ void XWindowsScreen::handleSystemEvent(const Event &event)
     destroyClipboardRequest(xevent->xdestroywindow.window);
     break;
 
-  case KeyPress:
-    if (m_isPrimary) {
-      onKeyPress(xevent->xkey);
-    }
-    return;
-
-  case KeyRelease:
-    if (m_isPrimary) {
-      onKeyRelease(xevent->xkey, isRepeat);
-    }
-    return;
-
-  case ButtonPress:
-    if (m_isPrimary) {
-      onMousePress(xevent->xbutton);
-    }
-    return;
-
-  case ButtonRelease:
-    if (m_isPrimary) {
-      onMouseRelease(xevent->xbutton);
-    }
-    return;
-
-  case MotionNotify:
-    if (m_isPrimary) {
-      onMouseMove(xevent->xmotion);
-    }
-    return;
-
-  case ConfigureNotify:
-    if (!m_isPrimary && xevent->xconfigure.window == m_root) {
-      setShape(xevent->xconfigure.width, xevent->xconfigure.height);
-      sendEvent(EventTypes::ScreenShapeChanged);
-    }
-    return;
-
   default:
+    break;
+  }
+}
+
+void XWindowsScreen::handleExtensionEvent(XEvent *xevent)
+{
 #if HAVE_XKB_EXTENSION
-    if (m_xkb && xevent->type == m_xkbEventBase) {
-      const auto *xkbEvent = reinterpret_cast<XkbEvent *>(xevent);
-      switch (xkbEvent->any.xkb_type) {
-      case XkbMapNotify:
-        refreshKeyboard(xevent);
-        return;
+  if (m_xkb && xevent->type == m_xkbEventBase) {
+    const auto *xkbEvent = reinterpret_cast<XkbEvent *>(xevent);
+    switch (xkbEvent->any.xkb_type) {
+    case XkbMapNotify:
+      refreshKeyboard(xevent);
+      return;
 
-      case XkbStateNotify:
-        LOG_INFO("group change: %d", xkbEvent->state.group);
-        m_keyState->setActiveGroup(xkbEvent->state.group);
-        return;
+    case XkbStateNotify:
+      LOG_INFO("group change: %d", xkbEvent->state.group);
+      m_keyState->setActiveGroup(xkbEvent->state.group);
+      return;
 
-      default:
-        return;
-      }
+    default:
+      return;
     }
+  }
 #endif
 
 #if HAVE_X11_EXTENSIONS_XRANDR_H
-    if (m_xrandr) {
-      if (xevent->type == m_xrandrEventBase + RRScreenChangeNotify ||
-          xevent->type == m_xrandrEventBase + RRNotify &&
-              reinterpret_cast<XRRNotifyEvent *>(xevent)->subtype == RRNotify_CrtcChange) {
-        LOG_INFO("either XRRScreenChangeNotifyEvent or RRNotify_CrtcChange received");
+  if (m_xrandr) {
+    if (xevent->type == m_xrandrEventBase + RRScreenChangeNotify ||
+        (xevent->type == m_xrandrEventBase + RRNotify &&
+         reinterpret_cast<XRRNotifyEvent *>(xevent)->subtype == RRNotify_CrtcChange)) {
+      LOG_INFO("either XRRScreenChangeNotifyEvent or RRNotify_CrtcChange received");
 
-        // we're required to call back into XLib so XLib can update its internal
-        // state
-        XRRUpdateConfiguration(xevent);
+      // we're required to call back into XLib so XLib can update its internal
+      // state
+      XRRUpdateConfiguration(xevent);
 
-        // requery/recalculate the screen shape
-        saveShape();
+      // requery/recalculate the screen shape
+      saveShape();
 
-        // we need to resize m_window, otherwise we'll get a weird problem where
-        // moving off the server onto the client causes the pointer to warp to
-        // the center of the server (so you can't move the pointer off the
-        // server)
-        if (m_isPrimary) {
-          XMoveWindow(m_display, m_window, m_x, m_y);
-          XResizeWindow(m_display, m_window, m_w, m_h);
-        }
-
-        sendEvent(EventTypes::ScreenShapeChanged);
+      // we need to resize m_window, otherwise we'll get a weird problem where
+      // moving off the server onto the client causes the pointer to warp to
+      // the center of the server (so you can't move the pointer off the
+      // server)
+      if (m_isPrimary) {
+        XMoveWindow(m_display, m_window, m_x, m_y);
+        XResizeWindow(m_display, m_window, m_w, m_h);
       }
-    }
-#endif
 
-    break;
+      sendEvent(EventTypes::ScreenShapeChanged);
+    }
   }
+#endif
 }
 
 void XWindowsScreen::onKeyPress(XKeyEvent &xkey)
@@ -1551,11 +1534,10 @@ Cursor XWindowsScreen::createBlankCursor() const
   // is blank we can use the same bitmap for shape and mask:  all
   // zeros.
   const int size = ((w + 7) >> 3) * h;
-  auto *data = new char[size];
-  memset(data, 0, size);
+  std::vector<char> data(size, 0);
 
   // make bitmap
-  Pixmap bitmap = XCreateBitmapFromData(m_display, m_root, data, w, h);
+  Pixmap bitmap = XCreateBitmapFromData(m_display, m_root, data.data(), w, h);
 
   // need an arbitrary color for the cursor
   XColor color;
@@ -1566,8 +1548,7 @@ Cursor XWindowsScreen::createBlankCursor() const
   // make cursor from bitmap
   Cursor cursor = XCreatePixmapCursor(m_display, bitmap, bitmap, &color, &color, 0, 0);
 
-  // don't need bitmap or the data anymore
-  delete[] data;
+  // don't need the bitmap anymore
   XFreePixmap(m_display, bitmap);
 
   return cursor;
@@ -1607,8 +1588,8 @@ void XWindowsScreen::onError()
 {
   // prevent further access to the X display
   m_events->adoptBuffer(nullptr);
-  m_screensaver->destroy();
-  m_screensaver = nullptr;
+  m_screensaver->detachDisplay();
+  m_screensaver.reset();
   m_display = nullptr;
 
   // notify of failure
@@ -1701,14 +1682,12 @@ KeyID XWindowsScreen::mapKeyFromX(XKeyEvent *event) const
     // key press event and a valid XIC so we checked those above.
     char scratch[32];
     auto n = static_cast<int>(std::size(scratch));
-    char *buffer = scratch;
     int status;
-    n = XmbLookupString(m_ic, event, buffer, n, &keysym, &status);
+    n = XmbLookupString(m_ic, event, scratch, n, &keysym, &status);
     if (status == XBufferOverflow) {
       // not enough space.  grow buffer and try again.
-      buffer = new char[n];
-      n = XmbLookupString(m_ic, event, buffer, n, &keysym, &status);
-      delete[] buffer;
+      std::vector<char> buffer(n);
+      n = XmbLookupString(m_ic, event, buffer.data(), n, &keysym, &status);
     }
 
     // see what we got.  since we don't care about the string
@@ -1816,8 +1795,8 @@ void XWindowsScreen::updateButtons()
 {
   // query the button mapping
   uint32_t numButtons = XGetPointerMapping(m_display, nullptr, 0);
-  auto *tmpButtons = new unsigned char[numButtons];
-  XGetPointerMapping(m_display, tmpButtons, numButtons);
+  std::vector<unsigned char> tmpButtons(numButtons);
+  XGetPointerMapping(m_display, tmpButtons.data(), numButtons);
 
   // find the largest logical button id
   unsigned char maxButton = 0;
@@ -1840,9 +1819,6 @@ void XWindowsScreen::updateButtons()
       m_buttons[tmpButtons[i] - 1] = i + 1;
     }
   }
-
-  // clean up
-  delete[] tmpButtons;
 }
 
 bool XWindowsScreen::grabMouseAndKeyboard()

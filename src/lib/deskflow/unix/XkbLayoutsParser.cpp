@@ -121,9 +121,8 @@ void XkbLayoutsParser::convertLayoutToISO639_2(
         auto langVariantIter =
             std::ranges::find_if(langIter->variants, [&variantName](const Lang &l) { return l.name == variantName; });
         if (langVariantIter == langIter->variants.end()) {
-          LOG(
-              (CLOG_WARN "variant \"%s\" of language \"%s\" is unknown", layoutVariantNames[i].c_str(),
-               layoutNames[i].c_str())
+          LOG_WARN(
+              "variant \"%s\" of language \"%s\" is unknown", layoutVariantNames[i].c_str(), layoutNames[i].c_str()
           );
           continue;
         }

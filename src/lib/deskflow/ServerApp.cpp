@@ -14,11 +14,11 @@
 #include "common/ExitCodes.h"
 #include "common/PlatformInfo.h"
 #include "common/Settings.h"
+#include "common/StatusSink.h"
 #include "deskflow/App.h"
 #include "deskflow/ProtocolTypes.h"
 #include "deskflow/Screen.h"
 #include "deskflow/ScreenException.h"
-#include "deskflow/ipc/CoreIpc.h"
 #include "net/SocketException.h"
 #include "net/SocketMultiplexer.h"
 #include "net/TCPSocketFactory.h"
@@ -177,15 +177,6 @@ void ServerApp::closeServer(Server *server)
   delete server;
 }
 
-void ServerApp::stopRetryTimer()
-{
-  if (m_timer != nullptr) {
-    getEvents()->removeHandler(EventTypes::Timer, m_timer);
-    getEvents()->deleteTimer(m_timer);
-    m_timer = nullptr;
-  }
-}
-
 void ServerApp::closeClientListener(ClientListener *listen)
 {
   if (listen != nullptr) {
@@ -202,9 +193,6 @@ void ServerApp::stopServer()
     closeClientListener(m_listener);
     m_server = nullptr;
     m_listener = nullptr;
-    m_serverState = Initialized;
-  } else if (m_serverState == Starting) {
-    stopRetryTimer();
     m_serverState = Initialized;
   }
   assert(m_server == nullptr);
@@ -237,65 +225,16 @@ void ServerApp::cleanupServer()
     m_primaryClient = nullptr;
     m_serverScreen = nullptr;
     m_serverState = Uninitialized;
-  } else if (m_serverState == Initializing || m_serverState == InitializingToStart) {
-    stopRetryTimer();
-    m_serverState = Uninitialized;
   }
   assert(m_primaryClient == nullptr);
   assert(m_serverScreen == nullptr);
   assert(m_serverState == Uninitialized);
 }
 
-void ServerApp::retryHandler()
-{
-  // discard old timer
-  assert(m_timer != nullptr);
-  stopRetryTimer();
-
-  // try initializing/starting the server again
-  switch (m_serverState) {
-    using enum ServerState;
-  case Uninitialized:
-  case Initialized:
-  case Started:
-    assert(0 && "bad internal server state");
-    break;
-
-  case Initializing:
-    LOG_VERBOSE("retry server initialization");
-    m_serverState = Uninitialized;
-    if (!initServer()) {
-      getEvents()->addEvent(Event(EventTypes::Quit));
-    }
-    break;
-
-  case InitializingToStart:
-    LOG_VERBOSE("retry server initialization");
-    m_serverState = Uninitialized;
-    if (!initServer()) {
-      getEvents()->addEvent(Event(EventTypes::Quit));
-    } else if (m_serverState == Initialized) {
-      LOG_VERBOSE("starting server");
-      if (!startServer()) {
-        getEvents()->addEvent(Event(EventTypes::Quit));
-      }
-    }
-    break;
-
-  case Starting:
-    LOG_VERBOSE("retry starting server");
-    m_serverState = Initialized;
-    if (!startServer()) {
-      getEvents()->addEvent(Event(EventTypes::Quit));
-    }
-    break;
-  }
-}
-
 bool ServerApp::initServer()
 {
   using enum ServerState;
-  // skip if already initialized or initializing
+  // skip if already initialized
   if (m_serverState != Uninitialized) {
     return true;
   }
@@ -332,6 +271,7 @@ bool ServerApp::initServer()
 deskflow::Screen *ServerApp::openServerScreen()
 {
   deskflow::Screen *screen = createScreen();
+  screen->setEnterLeaveHandler(&App::runScreenCommand);
   getEvents()->addHandler(EventTypes::ScreenError, screen->getEventTarget(), [this](const auto &) {
     handleScreenError();
   });
@@ -345,23 +285,14 @@ deskflow::Screen *ServerApp::openServerScreen()
 bool ServerApp::startServer()
 {
   using enum ServerState;
-  // skip if already started or starting
-  if (m_serverState == Starting || m_serverState == Started) {
+  // skip if already started
+  if (m_serverState == Started) {
     return true;
   }
 
   // initialize if necessary
-  if (m_serverState != Initialized) {
-    if (!initServer()) {
-      // hard initialization failure
-      return false;
-    }
-    if (m_serverState == Initializing) {
-      // not ready to start
-      m_serverState = InitializingToStart;
-      return true;
-    }
-    assert(m_serverState == Initialized);
+  if (m_serverState != Initialized && !initServer()) {
+    return false;
   }
 
   ClientListener *listener = nullptr;
@@ -372,7 +303,7 @@ bool ServerApp::startServer()
     m_server->setListener(listener);
     m_listener = listener;
     LOG_DEBUG("started server, waiting for clients");
-    ipcSendConnectionState(deskflow::core::ConnectionState::Listening);
+    deskflow::reportConnectionState(deskflow::core::ConnectionState::Listening);
     m_serverState = Started;
     return true;
   } catch (SocketAddressInUseException &e) {
@@ -543,9 +474,7 @@ int ServerApp::mainLoop()
     resetServer();
   });
 
-  // run event loop.  if startServer() failed we're supposed to retry
-  // later.  the timer installed by startServer() will take care of
-  // that.
+  // run event loop
   int exitCode = getEvents()->loop();
 
   // close down
@@ -569,13 +498,13 @@ void ServerApp::resetServer()
 int ServerApp::runInner(StartupFunc startup)
 {
   // general initialization
-  m_deskflowAddress = new NetworkAddress;
+  m_deskflowAddress = std::make_unique<NetworkAddress>();
   m_config = std::make_shared<Config>(getEvents());
 
   // run
   int result = startup();
 
-  delete m_deskflowAddress;
+  m_deskflowAddress.reset();
   return result;
 }
 

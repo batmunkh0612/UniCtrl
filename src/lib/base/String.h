@@ -37,7 +37,7 @@ std::string vformat(const char *fmt, va_list);
 
 //! Print a string using sprintf-style formatting
 /*!
-Equivalent to sprintf() except the result is returned as a String.
+Equivalent to sprintf() except the result is returned as a std::string.
 */
 std::string sprintf(const char *fmt, ...);
 

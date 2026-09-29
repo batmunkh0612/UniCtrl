@@ -11,6 +11,7 @@
 
 #include <assert.h>
 #include <cstdlib>
+#include <type_traits>
 
 using deskflow::EventTypes;
 
@@ -56,27 +57,43 @@ public:
   Event &operator=(const Event &) = delete;
   Event &operator=(Event &&) = default;
 
-  //! Create \c Event with data (POD)
+  //! Create \c Event, optionally owning \p dataObject
   /*!
-  The \p data must be POD (plain old data) allocated by malloc(),
-  which means it cannot have a constructor, destructor or be
-  composed of any types that do. For non-POD (normal C++ objects
-  use \c setDataObject() or use appropriate constructor.
   \p target is the intended recipient of the event.
-  \p flags is any combination of \c Flags.
+  \p dataObject is deleted along with the event unless \p flags has
+  \c DontFreeData. Any payload with a constructor or destructor must
+  derive from \c EventData and use this constructor.
   */
-  explicit Event(EventTypes type, void *target = nullptr, void *data = nullptr, Flags flags = EventFlags::NoFlags)
+  explicit Event(
+      EventTypes type, void *target = nullptr, EventData *dataObject = nullptr, Flags flags = EventFlags::NoFlags
+  )
+      : m_type(type),
+        m_target(target),
+        m_flags(flags),
+        m_dataObject(dataObject)
+  {
+    // do nothing
+  }
+
+  //! Create \c Event with POD data
+  /*!
+  \p data must be allocated by malloc() because it is released with
+  free(), or be flagged \c DontFreeData (or be a \c System/\c Timer
+  event, whose data is never freed). Types with a non-trivial destructor
+  are rejected at compile time; derive those from \c EventData instead.
+  */
+  template <typename T>
+    requires(!std::is_base_of_v<EventData, T>)
+  Event(EventTypes type, void *target, T *data, Flags flags = EventFlags::NoFlags)
       : m_type(type),
         m_target(target),
         m_data(data),
         m_flags(flags)
   {
-    // do nothing
-  }
-
-  Event(EventTypes type, void *target, EventData *dataObject) : m_type(type), m_target(target), m_dataObject(dataObject)
-  {
-    // do nothing
+    static_assert(
+        std::is_void_v<T> || std::is_trivially_destructible_v<T>,
+        "event data with a destructor must derive from EventData"
+    );
   }
 
   //! @name manipulators
@@ -84,7 +101,7 @@ public:
 
   //! Release event data
   /*!
-  Deletes event data for the given event (using free()).
+  Releases POD data with free() and deletes the data object.
   */
   static void deleteData(const Event &event)
   {

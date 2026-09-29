@@ -13,6 +13,8 @@
 #include "deskflow/MouseTypes.h"
 #include "deskflow/OptionTypes.h"
 
+#include <functional>
+#include <memory>
 #include <string>
 
 class IClipboard;
@@ -67,6 +69,15 @@ public:
   Called when the user navigates off this screen.
   */
   bool leave();
+
+  //! Set the enter/leave handler
+  /*!
+  \p handler is called after the screen is entered (true) or left (false).
+  */
+  void setEnterLeaveHandler(std::function<void(bool entered)> handler)
+  {
+    m_enterLeaveHandler = std::move(handler);
+  }
 
   //! Update configuration
   /*!
@@ -222,12 +233,6 @@ public:
   //! @name accessors
   //@{
 
-  //! Test if cursor on screen
-  /*!
-  Returns true iff the cursor is on the screen.
-  */
-  bool isOnScreen() const;
-
   //! Get screen lock state
   /*!
   Returns true if there's any reason that the user should not be
@@ -276,7 +281,7 @@ public:
 
   IPlatformScreen *getPlatformScreen()
   {
-    return m_screen;
+    return m_screen.get();
   }
 
 protected:
@@ -292,7 +297,7 @@ protected:
 
 private:
   // our platform dependent screen
-  IPlatformScreen *m_screen = nullptr;
+  std::unique_ptr<IPlatformScreen> m_screen;
 
   // true if screen is being used as a primary screen, false otherwise
   bool m_isPrimary = false;
@@ -306,6 +311,7 @@ private:
   // note toggle keys that toggles on up/down (false) or on
   // transition (true)
   KeyModifierMask m_halfDuplex;
+  std::function<void(bool)> m_enterLeaveHandler;
 
   // true if we're faking input on a primary screen
   bool m_fakeInput = false;

@@ -48,15 +48,12 @@ add_library(net STATIC
   TSocketMultiplexerMethodJob.h
 )
 
-target_link_libraries(
-  net
-  PUBLIC OpenSSL::SSL OpenSSL::Crypto Qt6::Network common
-  PRIVATE mt io)
+target_link_libraries(net PUBLIC io OpenSSL::SSL OpenSSL::Crypto Qt6::Network)
 
 if(WIN32)
   target_link_libraries(
     net
     PUBLIC OpenSSL::applink
-    PRIVATE Crypt32 ws2_32
+    PRIVATE Advapi32 Crypt32 ws2_32
   )
 endif()

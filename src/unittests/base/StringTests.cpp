@@ -31,4 +31,13 @@ void StringTests::formatedString()
   QCOMPARE("answer=42", result);
 }
 
+void StringTests::sprintf_resultFillsStackBuffer_notTruncated()
+{
+  for (const std::size_t size : {1023, 1024, 1025, 5000}) {
+    const std::string expected(size, 'x');
+
+    QCOMPARE(deskflow::string::sprintf("%s", expected.c_str()), expected);
+  }
+}
+
 QTEST_MAIN(StringTests)

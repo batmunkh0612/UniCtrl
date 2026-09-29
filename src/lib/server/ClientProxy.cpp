@@ -28,7 +28,7 @@ ClientProxy::~ClientProxy()
 void ClientProxy::close(const char *msg) const
 {
   LOG_VERBOSE("send close \"%s\" to \"%s\"", msg, getName().c_str());
-  ProtocolUtil::writef(getStream(), msg);
+  ProtocolUtil::writef(getStream(), ProtocolUtil::WriteFormat<>::checked(msg));
 
   // force the close to be sent before we return
   getStream()->flush();

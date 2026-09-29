@@ -133,8 +133,6 @@ protected:
 
 private:
   // initialization and shutdown operations
-  HCURSOR createBlankCursor() const;
-  void destroyCursor(HCURSOR cursor) const;
   ATOM createWindowClass() const;
   ATOM createDeskWindowClass(bool isPrimary) const;
   void destroyClass(ATOM windowClass) const;
@@ -142,10 +140,7 @@ private:
   void destroyWindow(HWND) const;
 
   // convenience function to send events
-public: // HACK
   void sendEvent(EventTypes type, void * = nullptr);
-
-private: // HACK
   void sendClipboardEvent(EventTypes type, ClipboardID id);
 
   // handle message before it gets dispatched.  returns true iff
@@ -155,10 +150,6 @@ private: // HACK
   // handle message before it gets dispatched.  returns true iff
   // the message should not be dispatched.
   bool onPreDispatchPrimary(HWND, UINT, WPARAM, LPARAM);
-
-  // handle secondary message before it gets dispatched.  returns true iff
-  // the message should not be dispatched.
-  bool onPreDispatchSecondary(HWND, UINT, WPARAM, LPARAM);
 
   // handle message.  returns true iff handled and optionally sets
   // \c *result (which defaults to 0).

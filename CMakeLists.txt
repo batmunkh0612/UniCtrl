@@ -235,6 +235,35 @@ else()
   set(CMAKE_INSTALL_I18N_DIR ${CMAKE_INSTALL_DATADIR}/${CMAKE_PROJECT_NAME}/translations)
 endif()
 
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)
+  # Interface overrides (IScreen, IClient, platform backends) routinely ignore parameters
+  add_compile_options(-Wall -Wextra -Wno-unused-parameter)
+endif()
+
+set(ENABLE_SANITIZERS "" CACHE STRING "Sanitizers to build with, e.g. \"address;undefined\" or \"thread\" (GCC/Clang)")
+if(ENABLE_SANITIZERS)
+  if(NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" OR MSVC)
+    message(FATAL_ERROR "ENABLE_SANITIZERS needs GCC or Clang")
+  endif()
+  list(JOIN ENABLE_SANITIZERS "," sanitizers)
+  message(STATUS "Enabling sanitizers: ${sanitizers}")
+  add_compile_options(-fsanitize=${sanitizers} -fno-omit-frame-pointer)
+  if("undefined" IN_LIST ENABLE_SANITIZERS)
+    add_compile_options(-fno-sanitize-recover=undefined)
+    add_compile_definitions(DESKFLOW_UBSAN)
+  endif()
+  add_link_options(-fsanitize=${sanitizers})
+endif()
+
+option(ENABLE_FUZZING "Build the fuzz targets in src/fuzz" OFF)
+if(ENABLE_FUZZING AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+  # libFuzzer follows coverage, so the libraries under test need it as well as the targets
+  add_compile_options(-fsanitize=fuzzer-no-link)
+endif()
+
+# Top level so `ctest --test-dir <build>` finds the tests
+enable_testing()
+
 add_subdirectory(docs)
 
 # build translations before source, I18N unit tests fail if they are missing

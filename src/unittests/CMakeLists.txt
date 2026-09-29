@@ -39,7 +39,6 @@ function(create_test)
     target_compile_definitions(${m_NAME} PUBLIC WORDS_BIGENDIAN=1)
   endif()
   add_test(NAME ${m_NAME} COMMAND $<TARGET_FILE:${m_NAME}> WORKING_DIRECTORY ${m_WORKING_DIRECTORY})
-  set_tests_properties(${m_NAME} PROPERTIES DEPENDS ${m_DEPENDS})
   set_property(GLOBAL APPEND PROPERTY ${CMAKE_PROJECT_NAME}_tests ${m_NAME})
 
   if(ENABLE_COVERAGE)
@@ -47,14 +46,15 @@ function(create_test)
       NAME coverage-${m_NAME}
       EXECUTABLE ${m_NAME}
       BASE_DIRECTORY ${CMAKE_SOURCE_DIR}/src
-      EXCLUDE subprojects/* ${CMAKE_BINARY_DIR}/* src/unittest/*
+      EXCLUDE ${CMAKE_SOURCE_DIR}/subprojects/* ${CMAKE_BINARY_DIR}/* ${CMAKE_SOURCE_DIR}/src/unittests/*
     )
   endif()
 
 endfunction()
 
-enable_testing()
 find_package(Qt6 ${REQUIRED_QT_VERSION} REQUIRED COMPONENTS Test)
+
+option(ENABLE_INTERACTIVE_TESTS "Run tests that inject real keyboard/mouse input into the desktop session" OFF)
 
 add_subdirectory(arch)
 add_subdirectory(base)
@@ -65,6 +65,17 @@ add_subdirectory(gui)
 add_subdirectory(net)
 add_subdirectory(platform)
 add_subdirectory(server)
+
+include(${CMAKE_SOURCE_DIR}/cmake/CheckLayering.cmake)
+if(NOT WIN32)
+  set(layering_optional deskflow-daemon)
+endif()
+layering_write_links(${CMAKE_CURRENT_BINARY_DIR}/LayeringLinks.cmake ${layering_optional})
+add_test(
+  NAME LayeringCheck
+  COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${CMAKE_SOURCE_DIR} -DLINKS_FILE=${CMAKE_CURRENT_BINARY_DIR}/LayeringLinks.cmake
+          -P ${CMAKE_SOURCE_DIR}/cmake/CheckLayering.cmake
+)
 
 #make sure to use CI only plugin on Unix
 if (UNIX AND NOT APPLE)

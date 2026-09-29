@@ -229,22 +229,7 @@ enum class TransferState : uint8_t
  * @see kMsgHelloBack
  * @since Protocol version 1.0
  */
-extern const char *const kMsgHello;
-
-/**
- * @brief Format string for server hello message arguments
- *
- * **Format**: `"%2i%2i"`
- * **Parameters**:
- * - `$1`: Server major version number (2 bytes)
- * - `$2`: Server minor version number (2 bytes)
- *
- * Used as part of dynamic hello message construction.
- *
- * @see kMsgHello
- * @since Protocol version 1.0
- */
-extern const char *const kMsgHelloArgs;
+inline constexpr const char *kMsgHello = "%7s%2i%2i";
 
 /**
  * @brief Client hello response message
@@ -273,23 +258,7 @@ extern const char *const kMsgHelloArgs;
  * @see kMsgHello
  * @since Protocol version 1.0
  */
-extern const char *const kMsgHelloBack;
-
-/**
- * @brief Format string for client hello response arguments
- *
- * **Format**: `"%2i%2i%s"`
- * **Parameters**:
- * - `$1`: Client major version number (2 bytes)
- * - `$2`: Client minor version number (2 bytes)
- * - `$3`: Client name (string)
- *
- * Used as part of dynamic hello message construction.
- *
- * @see kMsgHelloBack
- * @since Protocol version 1.0
- */
-extern const char *const kMsgHelloBackArgs;
+inline constexpr const char *kMsgHelloBack = "%7s%2i%2i%s";
 
 /** @} */ // end of protocol_handshake group
 
@@ -311,7 +280,7 @@ extern const char *const kMsgHelloBackArgs;
  *
  * @since Protocol version 1.0
  */
-extern const char *const kMsgCNoop;
+inline constexpr const char *kMsgCNoop = "CNOP";
 
 /**
  * @brief Close connection command
@@ -325,7 +294,7 @@ extern const char *const kMsgCNoop;
  *
  * @since Protocol version 1.0
  */
-extern const char *const kMsgCClose;
+inline constexpr const char *kMsgCClose = "CBYE";
 
 /**
  * @brief Enter screen command
@@ -355,7 +324,7 @@ extern const char *const kMsgCClose;
  * @see kMsgCLeave
  * @since Protocol version 1.0
  */
-extern const char *const kMsgCEnter;
+inline constexpr const char *kMsgCEnter = "CINN%2i%2i%4i%2i";
 
 /**
  * @brief Leave screen command
@@ -373,7 +342,7 @@ extern const char *const kMsgCEnter;
  * @see kMsgCEnter, kMsgCClipboard
  * @since Protocol version 1.0
  */
-extern const char *const kMsgCLeave;
+inline constexpr const char *kMsgCLeave = "COUT";
 
 /**
  * @brief Clipboard grab notification
@@ -404,7 +373,7 @@ extern const char *const kMsgCLeave;
  * @see kMsgDClipboard
  * @since Protocol version 1.0
  */
-extern const char *const kMsgCClipboard;
+inline constexpr const char *kMsgCClipboard = "CCLP%1i%4i";
 
 /**
  * @brief Screensaver state change
@@ -432,7 +401,7 @@ extern const char *const kMsgCClipboard;
  *
  * @since Protocol version 1.0
  */
-extern const char *const kMsgCScreenSaver;
+inline constexpr const char *kMsgCScreenSaver = "CSEC%1i";
 
 /**
  * @brief Reset options command
@@ -447,7 +416,7 @@ extern const char *const kMsgCScreenSaver;
  * @see kMsgDSetOptions
  * @since Protocol version 1.0
  */
-extern const char *const kMsgCResetOptions;
+inline constexpr const char *kMsgCResetOptions = "CROP";
 
 /**
  * @brief Screen information acknowledgment
@@ -463,7 +432,7 @@ extern const char *const kMsgCResetOptions;
  * @see kMsgDInfo, kMsgQInfo
  * @since Protocol version 1.0
  */
-extern const char *const kMsgCInfoAck;
+inline constexpr const char *kMsgCInfoAck = "CIAK";
 
 /**
  * @brief Keep-alive message
@@ -488,7 +457,7 @@ extern const char *const kMsgCInfoAck;
  * @see kKeepAliveRate, kKeepAlivesUntilDeath
  * @since Protocol version 1.3
  */
-extern const char *const kMsgCKeepAlive;
+inline constexpr const char *kMsgCKeepAlive = "CALV";
 
 /** @} */ // end of protocol_commands group
 
@@ -543,7 +512,9 @@ extern const char *const kMsgCKeepAlive;
  * @see kMsgDKeyUp, kMsgDKeyDown1_1
  * @since Protocol version 1.8
  */
-extern const char *const kMsgDKeyDown;
+// This is weird, it goes from DKDN to DKDL. Someone misunderstood the pattern (keep the
+// code, pick the form by negotiated version). Do not copy this.
+inline constexpr const char *kMsgDKeyDown = "DKDL%2i%2i%2i%s";
 
 /**
  * @brief Key press event (v1.1 to v1.7)
@@ -571,7 +542,7 @@ extern const char *const kMsgDKeyDown;
  * @see kMsgDKeyDown
  * @since Protocol version 1.1
  */
-extern const char *const kMsgDKeyDown1_1;
+inline constexpr const char *kMsgDKeyDown1_1 = "DKDN%2i%2i%2i";
 
 /**
  * @brief Key press event (legacy v1.0)
@@ -590,7 +561,7 @@ extern const char *const kMsgDKeyDown1_1;
  * @see kMsgDKeyDown1_1
  * @since Protocol version 1.0
  */
-extern const char *const kMsgDKeyDown1_0;
+inline constexpr const char *kMsgDKeyDown1_0 = "DKDN%2i%2i";
 
 /**
  * @brief Key auto-repeat event
@@ -624,7 +595,7 @@ extern const char *const kMsgDKeyDown1_0;
  * @see kMsgDKeyDown, kMsgDKeyRepeat1_1
  * @since Protocol version 1.8
  */
-extern const char *const kMsgDKeyRepeat;
+inline constexpr const char *kMsgDKeyRepeat = "DKRP%2i%2i%2i%2i%s";
 
 /**
  * @brief Key auto-repeat event (v1.1 to v1.7)
@@ -652,7 +623,7 @@ extern const char *const kMsgDKeyRepeat;
  * @see kMsgDKeyRepeat
  * @since Protocol version 1.1
  */
-extern const char *const kMsgDKeyRepeat1_1;
+inline constexpr const char *kMsgDKeyRepeat1_1 = "DKRP%2i%2i%2i%2i";
 
 /**
  * @brief Key auto-repeat event (legacy v1.0)
@@ -671,7 +642,7 @@ extern const char *const kMsgDKeyRepeat1_1;
  * @see kMsgDKeyRepeat1_1
  * @since Protocol version 1.0
  */
-extern const char *const kMsgDKeyRepeat1_0;
+inline constexpr const char *kMsgDKeyRepeat1_0 = "DKRP%2i%2i%2i";
 
 /**
  * @brief Key release event
@@ -700,7 +671,7 @@ extern const char *const kMsgDKeyRepeat1_0;
  * @see kMsgDKeyDown
  * @since Protocol version 1.1
  */
-extern const char *const kMsgDKeyUp;
+inline constexpr const char *kMsgDKeyUp = "DKUP%2i%2i%2i";
 
 /**
  * @brief Key release event (legacy v1.0)
@@ -718,7 +689,7 @@ extern const char *const kMsgDKeyUp;
  * @see kMsgDKeyUp
  * @since Protocol version 1.0
  */
-extern const char *const kMsgDKeyUp1_0;
+inline constexpr const char *kMsgDKeyUp1_0 = "DKUP%2i%2i";
 
 /** @} */ // end of protocol_keyboard group
 
@@ -763,7 +734,7 @@ extern const char *const kMsgDKeyUp1_0;
  * @see kMsgDMouseUp
  * @since Protocol version 1.0
  */
-extern const char *const kMsgDMouseDown;
+inline constexpr const char *kMsgDMouseDown = "DMDN%1i";
 
 /**
  * @brief Mouse button release event
@@ -786,7 +757,7 @@ extern const char *const kMsgDMouseDown;
  * @see kMsgDMouseDown
  * @since Protocol version 1.0
  */
-extern const char *const kMsgDMouseUp;
+inline constexpr const char *kMsgDMouseUp = "DMUP%1i";
 
 /**
  * @brief Absolute mouse movement
@@ -811,7 +782,7 @@ extern const char *const kMsgDMouseUp;
  * @see kMsgDMouseRelMove
  * @since Protocol version 1.0
  */
-extern const char *const kMsgDMouseMove;
+inline constexpr const char *kMsgDMouseMove = "DMMV%2i%2i";
 
 /**
  * @brief Relative mouse movement
@@ -838,7 +809,7 @@ extern const char *const kMsgDMouseMove;
  * @see kMsgDMouseMove
  * @since Protocol version 1.2
  */
-extern const char *const kMsgDMouseRelMove;
+inline constexpr const char *kMsgDMouseRelMove = "DMRM%2i%2i";
 
 /**
  * @brief Mouse wheel scroll event
@@ -879,7 +850,7 @@ extern const char *const kMsgDMouseRelMove;
  * @see kMsgDMouseWheel1_0
  * @since Protocol version 1.3
  */
-extern const char *const kMsgDMouseWheel;
+inline constexpr const char *kMsgDMouseWheel = "DMWM%2i%2i";
 
 /**
  * @brief Mouse wheel scroll event (legacy v1.0-1.2)
@@ -897,7 +868,7 @@ extern const char *const kMsgDMouseWheel;
  * @see kMsgDMouseWheel
  * @since Protocol version 1.0
  */
-extern const char *const kMsgDMouseWheel1_0;
+inline constexpr const char *kMsgDMouseWheel1_0 = "DMWM%2i";
 
 /** @} */ // end of protocol_mouse group
 
@@ -944,7 +915,7 @@ extern const char *const kMsgDMouseWheel1_0;
  * @see kMsgCClipboard
  * @since Protocol version 1.0
  */
-extern const char *const kMsgDClipboard;
+inline constexpr const char *kMsgDClipboard = "DCLP%1i%4i%1i%s";
 
 /** @} */ // end of protocol_clipboard group
 
@@ -990,7 +961,7 @@ extern const char *const kMsgDClipboard;
  * @see kMsgQInfo, kMsgCInfoAck
  * @since Protocol version 1.0
  */
-extern const char *const kMsgDInfo;
+inline constexpr const char *kMsgDInfo = "DINF%2i%2i%2i%2i%2i%2i%2i";
 
 /**
  * @brief Set client options
@@ -1015,7 +986,7 @@ extern const char *const kMsgDInfo;
  * @see kMsgCResetOptions
  * @since Protocol version 1.0
  */
-extern const char *const kMsgDSetOptions;
+inline constexpr const char *kMsgDSetOptions = "DSOP%4I";
 
 /** @} */ // end of protocol_info group
 
@@ -1062,7 +1033,7 @@ extern const char *const kMsgDSetOptions;
  * @since Protocol version 1.5
  * @deprecated File drag and drop is no longer implemented.
  */
-extern const char *const kMsgDFileTransfer;
+inline constexpr const char *kMsgDFileTransfer = "DFTR%1i%s";
 
 /**
  * @brief Drag and drop information
@@ -1093,7 +1064,7 @@ extern const char *const kMsgDFileTransfer;
  * @since Protocol version 1.5
  * @deprecated File drag and drop is no longer implemented.
  */
-extern const char *const kMsgDDragInfo;
+inline constexpr const char *kMsgDDragInfo = "DDRG%2i%s";
 
 /** @} */ // end of protocol_files group
 
@@ -1131,7 +1102,7 @@ extern const char *const kMsgDDragInfo;
  *
  * @since Protocol version 1.7
  */
-extern const char *const kMsgDSecureInputNotification;
+inline constexpr const char *kMsgDSecureInputNotification = "SECN%s";
 
 /**
  * @brief Language synchronization
@@ -1160,7 +1131,7 @@ extern const char *const kMsgDSecureInputNotification;
  *
  * @since Protocol version 1.8
  */
-extern const char *const kMsgDLanguageSynchronisation;
+inline constexpr const char *kMsgDLanguageSynchronisation = "LSYN%s";
 
 /** @} */ // end of protocol_system group
 
@@ -1193,7 +1164,7 @@ extern const char *const kMsgDLanguageSynchronisation;
  * @see kMsgDInfo, kMsgCInfoAck
  * @since Protocol version 1.0
  */
-extern const char *const kMsgQInfo;
+inline constexpr const char *kMsgQInfo = "QINF";
 
 /** @} */ // end of protocol_queries group
 
@@ -1230,7 +1201,7 @@ extern const char *const kMsgQInfo;
  *
  * @since Protocol version 1.0
  */
-extern const char *const kMsgEIncompatible;
+inline constexpr const char *kMsgEIncompatible = "EICV%2i%2i";
 
 /**
  * @brief Client name already in use
@@ -1251,7 +1222,7 @@ extern const char *const kMsgEIncompatible;
  *
  * @since Protocol version 1.0
  */
-extern const char *const kMsgEBusy;
+inline constexpr const char *kMsgEBusy = "EBSY";
 
 /**
  * @brief Unknown client name
@@ -1276,7 +1247,7 @@ extern const char *const kMsgEBusy;
  *
  * @since Protocol version 1.0
  */
-extern const char *const kMsgEUnknown;
+inline constexpr const char *kMsgEUnknown = "EUNK";
 
 /**
  * @brief Protocol violation
@@ -1304,7 +1275,7 @@ extern const char *const kMsgEUnknown;
  *
  * @since Protocol version 1.0
  */
-extern const char *const kMsgEBad;
+inline constexpr const char *kMsgEBad = "EBAD";
 
 /** @} */ // end of protocol_errors group
 

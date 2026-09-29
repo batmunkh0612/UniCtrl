@@ -145,6 +145,16 @@ public:
   */
   virtual bool isPrimary() const = 0;
 
+  //! Test if the input filter must see the primary client before enable
+  /*!
+  Return true if the server has to hand the primary client to its input
+  filter before enabling it, because this screen only enables hot keys
+  once the filter rules have registered them (libportal).  The default
+  is false: the screen builds the key map in enable(), which the filter
+  needs when it registers its rules.
+  */
+  virtual bool needsInputFilterBeforeEnable() const;
+
   //@}
   // IKeyState overrides
   void fakeKeyDown(KeyID id, KeyModifierMask mask, KeyButton button, const std::string &lang) override = 0;

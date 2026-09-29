@@ -11,6 +11,7 @@
 #include "deskflow/IClipboard.h"
 
 #include <Carbon/Carbon.h>
+#include <memory>
 #include <vector>
 
 class IOSXClipboardConverter;
@@ -20,7 +21,7 @@ class OSXClipboard : public IClipboard
 {
 public:
   OSXClipboard();
-  virtual ~OSXClipboard();
+  ~OSXClipboard() override;
 
   //! Test if clipboard is owned by deskflow
   static bool isOwnedByDeskflow();
@@ -37,10 +38,7 @@ public:
   bool synchronize();
 
 private:
-  void clearConverters();
-
-private:
-  using ConverterList = std::vector<IOSXClipboardConverter *>;
+  using ConverterList = std::vector<std::unique_ptr<IOSXClipboardConverter>>;
 
   mutable Time m_time;
   ConverterList m_converters;

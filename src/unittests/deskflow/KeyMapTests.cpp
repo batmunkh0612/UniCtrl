@@ -201,4 +201,12 @@ void KeyMapTests::parseKey_plusSymbol_parsesAsAsciiKey()
   QCOMPARE(key, static_cast<KeyID>('+'));
 }
 
+void KeyMapTests::parseKey_nonAsciiByte_rejected()
+{
+  KeyID key = kKeyNone;
+
+  QVERIFY(!KeyMap::parseKey("\xe9", key));
+  QVERIFY(!KeyMap::parseKey("\x7f", key));
+}
+
 QTEST_MAIN(KeyMapTests)

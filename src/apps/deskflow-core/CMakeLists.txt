@@ -25,19 +25,11 @@ if(WIN32)
   )
 endif()
 
-target_link_libraries(
-  ${target}
-  arch
-  base
-  client
-  io
-  mt
-  net
-  platform
-  server
-  app
-  Qt6::Widgets
-  ${libs})
+target_link_libraries(${target} app ${libs})
+
+if(APPLE)
+  target_link_libraries(${target} Qt6::Gui)
+endif()
 
 install(
   TARGETS ${target}

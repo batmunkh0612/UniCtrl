@@ -26,6 +26,7 @@ void PacketStreamFilter::close()
 {
   std::scoped_lock lock{m_mutex};
   m_size = 0;
+  m_midPacket = false;
   m_buffer.pop(m_buffer.getSize());
   StreamFilter::close();
 }
@@ -54,6 +55,7 @@ uint32_t PacketStreamFilter::read(void *buffer, uint32_t n)
   }
   m_buffer.pop(n);
   m_size -= n;
+  m_midPacket = m_size != 0;
 
   // get next packet's size if we've finished with this packet and
   // there's enough data to do so.
@@ -64,6 +66,18 @@ uint32_t PacketStreamFilter::read(void *buffer, uint32_t n)
   }
 
   return n;
+}
+
+void PacketStreamFilter::skipPacketRemainder()
+{
+  uint32_t remaining = 0;
+  {
+    std::scoped_lock lock{m_mutex};
+    remaining = m_midPacket ? m_size : 0;
+  }
+  if (remaining != 0) {
+    read(nullptr, remaining);
+  }
 }
 
 void PacketStreamFilter::write(const void *buffer, uint32_t count)
@@ -84,6 +98,7 @@ void PacketStreamFilter::shutdownInput()
 {
   std::scoped_lock lock{m_mutex};
   m_size = 0;
+  m_midPacket = false;
   m_buffer.pop(m_buffer.getSize());
   StreamFilter::shutdownInput();
 }
@@ -109,7 +124,8 @@ bool PacketStreamFilter::readPacketSize()
 {
   // note -- m_mutex must be locked on entry
 
-  if (m_size == 0 && m_buffer.getSize() >= 4) {
+  // an empty packet has nothing to read, so it must not hide the size of the one after it
+  while (m_size == 0 && m_buffer.getSize() >= 4) {
     uint8_t buffer[4];
     memcpy(buffer, m_buffer.peek(sizeof(buffer)), sizeof(buffer));
     m_buffer.pop(sizeof(buffer));
@@ -174,6 +190,7 @@ void PacketStreamFilter::filterEvent(const Event &event)
       // signal an error and then shut down.
       m_events->addEvent(Event(EventTypes::StreamInputFormatError, getEventTarget()));
       m_size = 0;
+      m_midPacket = false;
     }
   }
 

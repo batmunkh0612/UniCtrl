@@ -46,8 +46,9 @@ private:
   int mainLoop();
   int daemonLoop();
   void saveLogLevel(const QString &logLevel) const;
-  void setConfigFile(const QString &configFile);
-  void applyWatchdogCommand() const;
+  void setConfigFile(const QString &configFile, bool fromAdmin, const QString &ownerSid);
+  void startProcess(bool fromAdmin) const;
+  void applyWatchdogCommand(bool allowElevate) const;
   void clearWatchdogCommand();
   void clearSettings();
 
@@ -61,5 +62,7 @@ private:
   FileLogOutputter *m_pFileLogOutputter = nullptr;
   deskflow::core::ipc::DaemonIpcServer *m_ipcServer = nullptr;
   QString m_configFile;
+  bool m_configFromAdmin = false;
+  QString m_configOwnerSid;
   bool m_foreground = false;
 };

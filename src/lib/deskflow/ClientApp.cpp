@@ -15,9 +15,9 @@
 #include "common/ExitCodes.h"
 #include "common/PlatformInfo.h"
 #include "common/Settings.h"
+#include "common/StatusSink.h"
 #include "deskflow/Screen.h"
 #include "deskflow/ScreenException.h"
-#include "deskflow/ipc/CoreIpc.h"
 #include "net/NetworkAddress.h"
 #include "net/SocketException.h"
 #include "net/SocketMultiplexer.h"
@@ -134,6 +134,7 @@ deskflow::Screen *ClientApp::createScreen()
 deskflow::Screen *ClientApp::openClientScreen()
 {
   deskflow::Screen *screen = createScreen();
+  screen->setEnterLeaveHandler(&App::runScreenCommand);
   getEvents()->addHandler(EventTypes::ScreenError, screen->getEventTarget(), [this](const auto &) {
     handleScreenError();
   });
@@ -161,7 +162,7 @@ void ClientApp::handleClientRestart(const Event &, EventQueueTimer *timer)
 void ClientApp::scheduleClientRestart(double retryTime)
 {
   LOG_DEBUG("retry in %.0f seconds", retryTime);
-  ipcSendToClient("retryIn", QString::number(retryTime, 'f', 0));
+  deskflow::reportStatus("retryIn", QString::number(retryTime, 'f', 0));
   // install a timer and handler to retry later
   EventQueueTimer *timer = getEvents()->newOneShotTimer(retryTime, nullptr);
   getEvents()->addHandler(EventTypes::Timer, timer, [this, timer](const auto &e) { handleClientRestart(e, timer); });
@@ -170,7 +171,7 @@ void ClientApp::scheduleClientRestart(double retryTime)
 void ClientApp::handleClientConnected()
 {
   LOG_DEBUG("connected to server");
-  ipcSendConnectionState(deskflow::core::ConnectionState::Connected);
+  deskflow::reportConnectionState(deskflow::core::ConnectionState::Connected);
   // Reset server index on successful connection
   m_currentServerIndex = 0;
   m_lastServerAddressIndex = 0;
@@ -180,7 +181,7 @@ void ClientApp::handleClientFailed(const Event &e)
 {
   if ((++m_lastServerAddressIndex) < m_client->getLastResolvedAddressesCount()) {
     // Try next resolved address for current hostname
-    std::unique_ptr<Client::FailInfo> info(static_cast<Client::FailInfo *>(e.getData()));
+    const auto *info = static_cast<const Client::FailInfo *>(e.getDataObject());
 
     LOG_WARN("failed to connect to server=%s, trying next resolved address", qPrintable(info->m_what));
     if (!m_suspended) {
@@ -195,7 +196,7 @@ void ClientApp::handleClientFailed(const Event &e)
       // We've cycled through all servers, treat as refused
       handleClientRefused(e);
     } else {
-      std::unique_ptr<Client::FailInfo> info(static_cast<Client::FailInfo *>(e.getData()));
+      const auto *info = static_cast<const Client::FailInfo *>(e.getDataObject());
       LOG_WARN("failed to connect to server=%s, trying next server in list", qPrintable(info->m_what));
       if (!m_suspended) {
         scheduleClientRestart(retryTime());
@@ -206,7 +207,7 @@ void ClientApp::handleClientFailed(const Event &e)
 
 void ClientApp::handleClientRefused(const Event &e)
 {
-  std::unique_ptr<Client::FailInfo> info(static_cast<Client::FailInfo *>(e.getData()));
+  const auto *info = static_cast<const Client::FailInfo *>(e.getDataObject());
 
   if (!info->m_retry) {
     LOG_ERR("failed to connect to server: %s", qPrintable(info->m_what));
@@ -224,7 +225,7 @@ void ClientApp::handleClientDisconnected()
 {
   m_retryCount = 0;
   LOG_DEBUG("disconnected from server");
-  ipcSendConnectionState(deskflow::core::ConnectionState::Disconnected);
+  deskflow::reportConnectionState(deskflow::core::ConnectionState::Disconnected);
   if (!m_suspended) {
     scheduleClientRestart(retryTime());
   }

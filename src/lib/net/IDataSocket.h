@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include "base/Event.h"
 #include "io/IStream.h"
 #include "net/ISocket.h"
 
@@ -20,7 +21,7 @@ represent a full-duplex data stream.
 class IDataSocket : public ISocket, public deskflow::IStream
 {
 public:
-  class ConnectionFailedInfo
+  class ConnectionFailedInfo : public EventData
   {
   public:
     explicit ConnectionFailedInfo(const char *what) : m_what(what)

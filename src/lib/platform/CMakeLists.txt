@@ -105,7 +105,6 @@ elseif(APPLE)
   )
 elseif(UNIX)
   set(PLATFORM_SOURCES
-    XDGPortalRegistry.h
     XDGPowerManager.cpp
     XDGPowerManager.h
     XDGKeyUtil.h
@@ -144,7 +143,6 @@ elseif(UNIX)
 
   if(LIBEI_FOUND)
     list(APPEND PLATFORM_SOURCES
-      EiClipboard.cpp
       EiClipboard.h
       EiEventQueueBuffer.cpp
       EiEventQueueBuffer.h
@@ -180,11 +178,9 @@ endif()
 # wayland.h is included to check for wayland support
 add_library(platform STATIC ${PLATFORM_SOURCES})
 
-target_link_libraries(platform PUBLIC client ${libs})
+target_link_libraries(platform PUBLIC domain ${libs})
 
 if(UNIX)
-  target_link_libraries(platform PRIVATE net app)
-
   if(APPLE)
     find_library(COCOA_LIBRARY Cocoa)
     target_link_libraries(platform PUBLIC ${COCOA_LIBRARY})

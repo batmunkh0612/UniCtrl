@@ -24,6 +24,13 @@ elseif(APPLE)
     SOURCE OSXKeyStateTests.cpp
     WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/platform"
   )
+  if(ENABLE_INTERACTIVE_TESTS)
+    set_tests_properties(OSXKeyStateTests PROPERTIES
+      LABELS interactive
+      ENVIRONMENT DESKFLOW_INTERACTIVE_TESTS=1
+      RUN_SERIAL TRUE
+    )
+  endif()
 elseif(UNIX)
   if(LIBEI_FOUND)
     create_test(
@@ -31,6 +38,13 @@ elseif(UNIX)
       DEPENDS platform
       LIBS base arch
       SOURCE EiKeyStateTests.cpp
+      WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/platform"
+    )
+    create_test(
+      NAME EiScreenTests
+      DEPENDS platform
+      LIBS base arch
+      SOURCE EiScreenTests.cpp
       WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/platform"
     )
   endif()
@@ -41,6 +55,20 @@ elseif(UNIX)
       DEPENDS platform
       LIBS base arch
       SOURCE XWindowsClipboardTests.cpp
+      WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/platform"
+    )
+    create_test(
+      NAME XWindowsKeyStateTests
+      DEPENDS platform
+      LIBS base arch
+      SOURCE XWindowsKeyStateTests.cpp
+      WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/platform"
+    )
+    create_test(
+      NAME XWindowsScreenTests
+      DEPENDS platform
+      LIBS base arch
+      SOURCE XWindowsScreenTests.cpp
       WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/platform"
     )
   endif()

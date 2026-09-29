@@ -57,8 +57,6 @@ std::vector<char> makeMessage(const char *filename, int lineNumber, const char *
   // base size includes null terminator, colon, space, etc.
   const int baseSize = 10;
 
-  const auto currentPriority = static_cast<int>(priority);
-
   auto timeStr = QDateTime::currentDateTime().toString(Qt::ISODateWithMs).toStdString();
 
   auto sectionName = LogLevel::toOption(priority).toStdString();
@@ -75,8 +73,7 @@ std::vector<char> makeMessage(const char *filename, int lineNumber, const char *
     std::vector<char> buffer(bufferSize);
 #if HAVE_FORMAT
     std::format_to_n(
-        buffer.data(), bufferSize, "[{}] {}: {}\n\t{}:{}", timeStr.c_str(), sectionName.c_str(), message, filename,
-        lineNumber
+        buffer.data(), bufferSize, "[{}] {}: {}\n\t{}:{}", timeStr, sectionName, message, filename, lineNumber
     );
 #else
     snprintf(
@@ -88,7 +85,7 @@ std::vector<char> makeMessage(const char *filename, int lineNumber, const char *
   } else {
     std::vector<char> buffer(bufferSize);
 #if HAVE_FORMAT
-    std::format_to_n(buffer.data(), bufferSize, "[{}] {}: {}", timeStr.c_str(), sectionName.c_str(), message);
+    std::format_to_n(buffer.data(), bufferSize, "[{}] {}: {}", timeStr, sectionName, message);
 #else
     snprintf(buffer.data(), bufferSize, "[%s] %s: %s", timeStr.c_str(), sectionName.c_str(), message);
 #endif

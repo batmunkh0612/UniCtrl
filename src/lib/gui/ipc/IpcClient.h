@@ -53,6 +53,13 @@ protected:
     Q_UNUSED(parts)
   }
 
+  // Checked once connected, before anything is sent.
+  virtual bool isServerTrusted(const QLocalSocket &socket) const
+  {
+    Q_UNUSED(socket)
+    return true;
+  }
+
   void sendMessage(const QString &message);
 
 private:

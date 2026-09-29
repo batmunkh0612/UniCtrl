@@ -24,8 +24,12 @@ public:
 
 private:
   void processCommand(QLocalSocket *clientSocket, const QString &command, const QStringList &parts) override;
+#if defined(Q_OS_WIN)
+  bool isClientAllowed(QLocalSocket *clientSocket) override;
+#endif
   void processLogLevel(QLocalSocket *&clientSocket, const QStringList &messageParts);
   void processConfigFile(QLocalSocket *&clientSocket, const QStringList &messageParts);
+  bool isStillInConsoleSession(const QLocalSocket *clientSocket) const;
 
 private:
   const QString m_logFilename;

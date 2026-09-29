@@ -11,6 +11,7 @@
 #include "base/IEventQueue.h"
 #include "base/Log.h"
 #include "deskflow/DeskflowException.h"
+#include "deskflow/PacketStreamFilter.h"
 #include "deskflow/ProtocolUtil.h"
 #include "io/IStream.h"
 
@@ -122,14 +123,13 @@ void ClientProxy1_0::handleData()
     try {
       LOG_VERBOSE("msg from \"%s\": %c%c%c%c", getName().c_str(), code[0], code[1], code[2], code[3]);
       if (!(this->*m_parser)(code)) {
-        LOG(
-            (CLOG_ERR "invalid message from client \"%s\": %c%c%c%c", getName().c_str(), code[0], code[1], code[2],
-             code[3])
-        );
-        // not possible to determine message boundaries
-        // read the whole stream to discard unkonwn data
-        while (getStream()->read(nullptr, 4))
-          ;
+        LOG_ERR("invalid message from client \"%s\": %c%c%c%c", getName().c_str(), code[0], code[1], code[2], code[3]);
+        if (auto *packets = dynamic_cast<PacketStreamFilter *>(getStream())) {
+          packets->skipPacketRemainder();
+        } else {
+          while (getStream()->read(nullptr, 4))
+            ;
+        }
       }
     } catch (const BadClientException &e) {
       LOG_ERR("protocol error from client \"%s\": %s", getName().c_str(), e.what());
@@ -259,19 +259,19 @@ void ClientProxy1_0::setClipboardDirty(ClipboardID id, bool dirty)
 
 void ClientProxy1_0::keyDown(KeyID key, KeyModifierMask mask, KeyButton, const std::string &)
 {
-  LOG_VERBOSE("send key down to \"%s\" id=%d, mask=0x%04x", getName().c_str(), key, mask);
+  LOG_VERBOSE("send key down to \"%s\" mask=0x%04x", getName().c_str(), mask);
   ProtocolUtil::writef(getStream(), kMsgDKeyDown1_0, key, mask);
 }
 
 void ClientProxy1_0::keyRepeat(KeyID key, KeyModifierMask mask, int32_t count, KeyButton, const std::string &)
 {
-  LOG_VERBOSE("send key repeat to \"%s\" id=%d, mask=0x%04x, count=%d", getName().c_str(), key, mask, count);
+  LOG_VERBOSE("send key repeat to \"%s\" mask=0x%04x, count=%d", getName().c_str(), mask, count);
   ProtocolUtil::writef(getStream(), kMsgDKeyRepeat1_0, key, mask, count);
 }
 
 void ClientProxy1_0::keyUp(KeyID key, KeyModifierMask mask, KeyButton)
 {
-  LOG_VERBOSE("send key up to \"%s\" id=%d, mask=0x%04x", getName().c_str(), key, mask);
+  LOG_VERBOSE("send key up to \"%s\" mask=0x%04x", getName().c_str(), mask);
   ProtocolUtil::writef(getStream(), kMsgDKeyUp1_0, key, mask);
 }
 
@@ -355,7 +355,7 @@ void ClientProxy1_0::setOptions(const OptionsList &options)
     return;
   }
 
-  ProtocolUtil::writef(getStream(), kMsgDSetOptions, &options);
+  ProtocolUtil::writef(getStream(), kMsgDSetOptions, options);
 
   // check options
   for (uint32_t i = 0, n = (uint32_t)options.size(); i < n; i += 2) {
@@ -431,7 +431,7 @@ bool ClientProxy1_0::recvGrabClipboard()
   }
 
   // notify
-  auto *info = new ClipboardInfo;
+  auto *info = static_cast<ClipboardInfo *>(malloc(sizeof(ClipboardInfo)));
   info->m_id = id;
   info->m_sequenceNumber = seqNum;
   m_events->addEvent(Event(EventTypes::ClipboardGrabbed, getEventTarget(), info));

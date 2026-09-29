@@ -105,10 +105,9 @@ ArchMultithreadWindows::~ArchMultithreadWindows()
   }
 }
 
-void ArchMultithreadWindows::setNetworkDataForCurrentThread(void *data)
+void ArchMultithreadWindows::setNetworkDataForThread(ArchThread thread, void *data)
 {
   std::scoped_lock lock{m_threadMutex};
-  ArchThreadImpl *thread = findNoRefOrInsert(GetCurrentThreadId());
   thread->m_networkData = data;
 }
 
@@ -485,10 +484,17 @@ void ArchMultithreadWindows::setSignalHandler(ThreadSignal signal, SignalFunc fu
 void ArchMultithreadWindows::raiseSignal(ThreadSignal signal)
 {
   using enum IArchMultithread::ThreadSignal;
-  std::scoped_lock lock{m_threadMutex};
   const auto index = static_cast<int>(signal);
-  if (m_signalFunc[index] != nullptr) {
-    m_signalFunc[index](signal, m_signalUserData[index]);
+  SignalFunc func;
+  void *userData;
+  {
+    std::scoped_lock lock{m_threadMutex};
+    func = m_signalFunc[index];
+    userData = m_signalUserData[index];
+  }
+  // unlocked: unblockPollSocket() takes m_threadMutex to find the thread's unblock event
+  if (func != nullptr) {
+    func(signal, userData);
     ARCH->unblockPollSocket(m_mainThread);
   } else if (signal == Interrupt || signal == Terminate) {
     ARCH->cancelThread(m_mainThread);

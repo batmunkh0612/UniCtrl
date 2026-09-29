@@ -64,7 +64,6 @@ public:
     ~CellEdge() = default;
 
     Interval getInterval() const;
-    void setName(const std::string_view &newName);
     std::string getName() const;
     Direction getSide() const;
     bool overlaps(const CellEdge &) const;
@@ -92,18 +91,6 @@ public:
   };
 
 private:
-  class Name
-  {
-  public:
-    Name(Config *, const std::string &name);
-
-    bool operator==(const std::string &name) const;
-
-  private:
-    Config *m_config;
-    std::string m_name;
-  };
-
   class Cell
   {
   private:
@@ -113,10 +100,6 @@ private:
     using const_iterator = EdgeLinks::const_iterator;
 
     bool add(const CellEdge &src, const CellEdge &dst);
-    void remove(Direction side);
-    void remove(Direction side, float position);
-    void remove(const Name &destinationName);
-    void rename(const Name &oldName, const std::string &newName);
 
     bool hasEdge(const CellEdge &) const;
     bool overlaps(const CellEdge &) const;
@@ -140,7 +123,6 @@ private:
 public:
   using link_const_iterator = Cell::const_iterator;
   using internal_const_iterator = CellMap::const_iterator;
-  using all_const_iterator = NameMap::const_iterator;
   class const_iterator : public std::iterator_traits<Config>
   {
   public:
@@ -152,11 +134,7 @@ public:
     const_iterator(const const_iterator &src) = default;
     ~const_iterator() = default;
 
-    const_iterator &operator=(const const_iterator &i)
-    {
-      m_i = i.m_i;
-      return *this;
-    }
+    const_iterator &operator=(const const_iterator &i) = default;
     std::string operator*() const
     {
       return m_i->first;
@@ -235,21 +213,6 @@ public:
       float dstStart, float dstEnd
   );
 
-  //! Disconnect screens
-  /*!
-  Removes all connections created by connect() on side \c srcSide.
-  Returns false if \c srcName is unknown.
-  */
-  bool disconnect(const std::string &srcName, Direction srcSide);
-
-  //! Disconnect screens
-  /*!
-  Removes the connections created by connect() on side \c srcSide
-  covering position \c position.  Returns false if \c srcName is
-  unknown.
-  */
-  bool disconnect(const std::string &srcName, Direction srcSide, float position);
-
   //! Set server address
   /*!
   Set the deskflow listen addresses.  There is no default address so
@@ -286,11 +249,6 @@ public:
   const_iterator begin() const;
   //! Get ending (canonical) screen name iterator
   const_iterator end() const;
-
-  //! Get beginning screen name iterator
-  all_const_iterator beginAll() const;
-  //! Get ending screen name iterator
-  all_const_iterator endAll() const;
 
   //! Test for screen name
   /*!
@@ -407,6 +365,20 @@ private:
       bool activate
   );
 
+  InputFilter::Action *parseKeystrokeAction(
+      const ConfigReadContext &, const std::string &action, const std::vector<std::string> &args, InputFilter::Rule &,
+      bool &activate
+  );
+  InputFilter::Action *parseMouseButtonAction(
+      const ConfigReadContext &, const std::string &action, const std::vector<std::string> &args, InputFilter::Rule &,
+      bool &activate
+  );
+  InputFilter::Action *parseSwitchToScreenAction(const ConfigReadContext &, const std::vector<std::string> &args);
+  InputFilter::Action *parseSwitchInDirectionAction(const ConfigReadContext &, const std::vector<std::string> &args);
+  InputFilter::Action *parseLockCursorToScreenAction(const ConfigReadContext &, const std::vector<std::string> &args);
+  InputFilter::Action *parseRestartServerAction(const ConfigReadContext &, const std::vector<std::string> &args);
+  InputFilter::Action *parseKeyboardBroadcastAction(const ConfigReadContext &, const std::vector<std::string> &args);
+
   void parseScreens(const ConfigReadContext &, const std::string_view &, std::set<std::string> &screens) const;
 
 private:
@@ -444,7 +416,6 @@ public:
   IPlatformScreen::KeyInfo *parseKeystroke(const std::string &keystroke) const;
   IPlatformScreen::KeyInfo *parseKeystroke(const std::string &keystroke, const std::set<std::string> &screens) const;
   IPlatformScreen::ButtonInfo parseMouse(const std::string &mouse) const;
-  KeyModifierMask parseModifier(const std::string &modifiers) const;
   std::istream &getStream() const
   {
     return m_stream;

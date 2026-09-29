@@ -16,14 +16,48 @@
 #include "net/SocketException.h"
 #include "server/Server.h"
 
+#include <algorithm>
 #include <assert.h>
+#include <cmath>
 #include <cstdlib>
 #include <istream>
+#include <iterator>
 #include <ostream>
 
 using namespace deskflow::string;
 
 namespace deskflow::server {
+
+namespace {
+
+// inverse of Config::dirName(); NoDirection if unknown
+Direction parseDirection(const std::string &name)
+{
+  using enum Direction;
+  for (const auto dir : {Left, Right, Top, Bottom}) {
+    if (name == Config::dirName(dir)) {
+      return dir;
+    }
+  }
+  return NoDirection;
+}
+
+// parses off|on|toggle into an action mode with kOff/kOn/kToggle values
+template <typename Mode> bool parseToggleMode(const std::string &arg, Mode &mode)
+{
+  if (arg == "off") {
+    mode = Mode::kOff;
+  } else if (arg == "on") {
+    mode = Mode::kOn;
+  } else if (arg == "toggle") {
+    mode = Mode::kToggle;
+  } else {
+    return false;
+  }
+  return true;
+}
+
+} // namespace
 //
 // Config
 //
@@ -152,38 +186,6 @@ bool Config::connect(
   return index->second.add(srcEdge, dstEdge);
 }
 
-bool Config::disconnect(const std::string &srcName, Direction srcSide)
-{
-  assert(srcSide >= Direction::FirstDirection && srcSide <= Direction::LastDirection);
-
-  // find source cell
-  CellMap::iterator index = m_map.find(srcName);
-  if (index == m_map.end()) {
-    return false;
-  }
-
-  // disconnect side
-  index->second.remove(srcSide);
-
-  return true;
-}
-
-bool Config::disconnect(const std::string &srcName, Direction srcSide, float position)
-{
-  assert(srcSide >= Direction::FirstDirection && srcSide <= Direction::LastDirection);
-
-  // find source cell
-  CellMap::iterator index = m_map.find(srcName);
-  if (index == m_map.end()) {
-    return false;
-  }
-
-  // disconnect side
-  index->second.remove(srcSide, position);
-
-  return true;
-}
-
 void Config::setDeskflowAddress(const NetworkAddress &addr)
 {
   m_deskflowAddress = addr;
@@ -225,7 +227,7 @@ bool Config::isValidScreenName(const std::string &name) const
   }
 
   // check each dot separated part
-  for (std::string::size_type b = 0; b == name.size();) {
+  for (std::string::size_type b = 0; b != name.size();) {
     // find end of part
     std::string::size_type e = name.find('.', b);
     if (e == std::string::npos) {
@@ -238,13 +240,14 @@ bool Config::isValidScreenName(const std::string &name) const
     }
 
     // check first and last characters
-    if (!(isalnum(name[b]) || name[b] == '_') || !(isalnum(name[e - 1]) || name[e - 1] == '_')) {
+    if (const auto first = static_cast<unsigned char>(name[b]), last = static_cast<unsigned char>(name[e - 1]);
+        !(isalnum(first) || first == '_') || !(isalnum(last) || last == '_')) {
       return false;
     }
 
     // check interior characters
     for (std::string::size_type i = b; i < e; ++i) {
-      if (!isalnum(name[i]) && name[i] != '_' && name[i] != '-') {
+      if (const auto c = static_cast<unsigned char>(name[i]); !isalnum(c) && c != '_' && c != '-') {
         return false;
       }
     }
@@ -268,16 +271,6 @@ Config::const_iterator Config::begin() const
 Config::const_iterator Config::end() const
 {
   return const_iterator(m_map.end());
-}
-
-Config::all_const_iterator Config::beginAll() const
-{
-  return m_nameToCanonicalName.begin();
-}
-
-Config::all_const_iterator Config::endAll() const
-{
-  return m_nameToCanonicalName.end();
 }
 
 bool Config::isScreen(const std::string &name) const
@@ -479,7 +472,7 @@ std::string Config::formatInterval(const Interval &x)
   if (x.first == 0.0f && x.second == 1.0f) {
     return "";
   }
-  return deskflow::string::sprintf("(%d,%d)", (int)(x.first * 100.0f + 0.5f), (int)(x.second * 100.0f + 0.5f));
+  return deskflow::string::sprintf("(%ld,%ld)", std::lround(x.first * 100.0f), std::lround(x.second * 100.0f));
 }
 
 void Config::readSection(ConfigReadContext &s)
@@ -564,8 +557,9 @@ void Config::readSectionOptions(ConfigReadContext &s)
   while (s.readLine(line)) {
     if (line == "end") {
       return;
-    } else if (const auto l = QString::fromStdString(line).simplified();
-               !l.startsWith(QStringLiteral("keystroke")) && !l.startsWith(QStringLiteral("mousepress"))) {
+    } else if (const auto l = QString::fromStdString(line).simplified(); !l.startsWith(QStringLiteral("keystroke")) &&
+                                                                         !l.startsWith(QStringLiteral("mousebutton")) &&
+                                                                         !l.startsWith(QStringLiteral("connect("))) {
       continue;
     }
 
@@ -627,7 +621,6 @@ void Config::readSectionScreens(ConfigReadContext &s)
   ) << "Your server config has a screen section. Screens have moved to the general config this section will not be "
        "parsed.";
   std::string line;
-  std::string screen;
   while (s.readLine(line)) {
     // check for end of section
     if (line == "end") {
@@ -669,8 +662,6 @@ void Config::readSectionLinks(ConfigReadContext &s)
       std::string::size_type i = 0;
       std::string side;
       std::string dstScreen;
-      std::string srcArgString;
-      std::string dstArgString;
       ConfigReadContext::ArgList srcArgs;
       ConfigReadContext::ArgList dstArgs;
       s.parseNameWithArgs("link", line, "=", i, side, srcArgs);
@@ -680,18 +671,8 @@ void Config::readSectionLinks(ConfigReadContext &s)
       Interval dstInterval(s.parseInterval(dstArgs));
 
       // handle argument
-      using enum Direction;
-      Direction dir;
-      if (side == "left") {
-        dir = Left;
-      } else if (side == "right") {
-        dir = Right;
-      } else if (side == "up") {
-        dir = Top;
-      } else if (side == "down") {
-        dir = Bottom;
-      } else {
-        // unknown argument
+      const Direction dir = parseDirection(side);
+      if (dir == Direction::NoDirection) {
         throw ServerConfigReadException(s, "unknown side \"%{1}\" in link", side);
       }
       if (!isScreen(dstScreen)) {
@@ -768,188 +749,159 @@ void Config::parseAction(
 )
 {
   InputFilter::Action *action;
-
   if (name == "keystroke" || name == "keyDown" || name == "keyUp") {
-    if (args.size() < 1 || args.size() > 2) {
-      throw ServerConfigReadException(s, "syntax for action: keystroke(modifiers+key[,screens])");
-    }
-
-    IPlatformScreen::KeyInfo *keyInfo;
-    if (args.size() == 1) {
-      keyInfo = s.parseKeystroke(args[0]);
-    } else {
-      std::set<std::string> screens;
-      parseScreens(s, args[1], screens);
-      keyInfo = s.parseKeystroke(args[0], screens);
-    }
-
-    if (name == "keystroke") {
-      IPlatformScreen::KeyInfo *keyInfo2 = IKeyState::KeyInfo::alloc(*keyInfo);
-      action = new InputFilter::KeystrokeAction(m_events, keyInfo2, true);
-      rule.adoptAction(action, true);
-      action = new InputFilter::KeystrokeAction(m_events, keyInfo, false);
-      activate = false;
-    } else if (name == "keyDown") {
-      action = new InputFilter::KeystrokeAction(m_events, keyInfo, true);
-    } else {
-      action = new InputFilter::KeystrokeAction(m_events, keyInfo, false);
-    }
-  }
-
-  else if (name == "mousebutton" || name == "mouseDown" || name == "mouseUp") {
-    if (args.size() != 1) {
-      throw ServerConfigReadException(s, "syntax for action: mousebutton(modifiers+button)");
-    }
-
-    auto mouseInfo = s.parseMouse(args[0]);
-
-    if (name == "mousebutton") {
-      action = new InputFilter::MouseButtonAction(m_events, mouseInfo, true);
-      rule.adoptAction(action, true);
-      action = new InputFilter::MouseButtonAction(m_events, mouseInfo, false);
-      activate = false;
-    } else if (name == "mouseDown") {
-      action = new InputFilter::MouseButtonAction(m_events, mouseInfo, true);
-    } else {
-      action = new InputFilter::MouseButtonAction(m_events, mouseInfo, false);
-    }
-  }
-
-  /* XXX -- not supported
-          else if (name == "modifier") {
-                  if (args.size() != 1) {
-                          throw ServerConfigReadException(s, "syntax for action:
-     modifier(modifiers)");
-                  }
-
-                  KeyModifierMask mask = s.parseModifier(args[0]);
-
-                  action = new InputFilter::ModifierAction(mask, ~mask);
-          }
-  */
-
-  else if (name == "switchToScreen") {
-    if (args.size() != 1) {
-      throw ServerConfigReadException(s, "syntax for action: switchToScreen(name)");
-    }
-
-    std::string screen = args[0];
-    if (isScreen(screen)) {
-      screen = getCanonicalName(screen);
-    } else if (!screen.empty()) {
-      throw ServerConfigReadException(s, "unknown screen name in switchToScreen");
-    }
-
-    action = new InputFilter::SwitchToScreenAction(m_events, screen);
-  }
-
-  else if (name == "switchInDirection") {
-    if (args.size() != 1) {
-      throw ServerConfigReadException(s, "syntax for action: switchInDirection(<left|right|up|down>)");
-    }
-
-    Direction direction;
-    using enum Direction;
-    if (args[0] == "left") {
-      direction = Left;
-    } else if (args[0] == "right") {
-      direction = Right;
-    } else if (args[0] == "up") {
-      direction = Top;
-    } else if (args[0] == "down") {
-      direction = Bottom;
-    } else {
-      throw ServerConfigReadException(s, "unknown direction \"%{1}\" in switchToScreen", args[0]);
-    }
-
-    action = new InputFilter::SwitchInDirectionAction(m_events, direction);
-  }
-
-  else if (name == "switchToNextScreen") {
+    action = parseKeystrokeAction(s, name, args, rule, activate);
+  } else if (name == "mousebutton" || name == "mouseDown" || name == "mouseUp") {
+    action = parseMouseButtonAction(s, name, args, rule, activate);
+  } else if (name == "switchToScreen") {
+    action = parseSwitchToScreenAction(s, args);
+  } else if (name == "switchInDirection") {
+    action = parseSwitchInDirectionAction(s, args);
+  } else if (name == "switchToNextScreen") {
     if (!args.empty()) {
       throw ServerConfigReadException(s, "syntax for action: switchToNextScreen");
     }
-
     action = new InputFilter::SwitchToNextScreenAction(m_events);
-  }
-
-  else if (name == "lockCursorToScreen") {
-    if (args.size() > 1) {
-      throw ServerConfigReadException(s, "syntax for action: lockCursorToScreen([{off|on|toggle}])");
-    }
-
-    InputFilter::LockCursorToScreenAction::Mode mode = InputFilter::LockCursorToScreenAction::kToggle;
-    if (args.size() == 1) {
-      if (args[0] == "off") {
-        mode = InputFilter::LockCursorToScreenAction::kOff;
-      } else if (args[0] == "on") {
-        mode = InputFilter::LockCursorToScreenAction::kOn;
-      } else if (args[0] == "toggle") {
-        mode = InputFilter::LockCursorToScreenAction::kToggle;
-      } else {
-        throw ServerConfigReadException(s, "syntax for action: lockCursorToScreen([{off|on|toggle}])");
-      }
-    }
-
-    if (mode != InputFilter::LockCursorToScreenAction::kOff) {
-      m_hasLockToScreenAction = true;
-    }
-
-    action = new InputFilter::LockCursorToScreenAction(m_events, mode);
-  }
-
-  else if (name == "restartServer") {
-    if (args.size() > 1) {
-      throw ServerConfigReadException(s, "syntax for action: restartServer([{{restart}}])");
-    }
-
-    InputFilter::RestartServer::Mode mode = InputFilter::RestartServer::restart;
-
-    if (args.size() == 1) {
-      if (args[0] == "restart") {
-        mode = InputFilter::RestartServer::restart;
-      } else {
-        throw ServerConfigReadException(s, "syntax for action: restartServer([{restart}])");
-      }
-    }
-
-    action = new InputFilter::RestartServer(mode);
-  }
-
-  else if (name == "keyboardBroadcast") {
-    if (args.size() > 2) {
-      throw ServerConfigReadException(s, "syntax for action: keyboardBroadcast([{off|on|toggle}[,screens]])");
-    }
-
-    InputFilter::KeyboardBroadcastAction::Mode mode = InputFilter::KeyboardBroadcastAction::kToggle;
-    if (args.size() >= 1) {
-      if (args[0] == "off") {
-        mode = InputFilter::KeyboardBroadcastAction::kOff;
-      } else if (args[0] == "on") {
-        mode = InputFilter::KeyboardBroadcastAction::kOn;
-      } else if (args[0] == "toggle") {
-        mode = InputFilter::KeyboardBroadcastAction::kToggle;
-      } else {
-        throw ServerConfigReadException(
-            s, "syntax for action: "
-               "keyboardBroadcast([{off|on|toggle}[,screens]])"
-        );
-      }
-    }
-
-    std::set<std::string> screens;
-    if (args.size() >= 2) {
-      parseScreens(s, args[1], screens);
-    }
-
-    action = new InputFilter::KeyboardBroadcastAction(m_events, mode, screens);
-  }
-
-  else {
+  } else if (name == "lockCursorToScreen") {
+    action = parseLockCursorToScreenAction(s, args);
+  } else if (name == "restartServer") {
+    action = parseRestartServerAction(s, args);
+  } else if (name == "keyboardBroadcast") {
+    action = parseKeyboardBroadcastAction(s, args);
+  } else {
     throw ServerConfigReadException(s, "unknown action argument \"%{1}\"", name);
   }
 
   rule.adoptAction(action, activate);
+}
+
+InputFilter::Action *Config::parseKeystrokeAction(
+    const ConfigReadContext &s, const std::string &name, const std::vector<std::string> &args, InputFilter::Rule &rule,
+    bool &activate
+)
+{
+  if (args.empty() || args.size() > 2) {
+    throw ServerConfigReadException(s, "syntax for action: keystroke(modifiers+key[,screens])");
+  }
+
+  std::set<std::string> screens;
+  if (args.size() == 2) {
+    parseScreens(s, args[1], screens);
+  }
+  IPlatformScreen::KeyInfo *keyInfo = s.parseKeystroke(args[0], screens);
+
+  if (name == "keystroke") {
+    // press on activation, release on deactivation
+    rule.adoptAction(new InputFilter::KeystrokeAction(m_events, IKeyState::KeyInfo::alloc(*keyInfo), true), true);
+    activate = false;
+    return new InputFilter::KeystrokeAction(m_events, keyInfo, false);
+  }
+  return new InputFilter::KeystrokeAction(m_events, keyInfo, name == "keyDown");
+}
+
+InputFilter::Action *Config::parseMouseButtonAction(
+    const ConfigReadContext &s, const std::string &name, const std::vector<std::string> &args, InputFilter::Rule &rule,
+    bool &activate
+)
+{
+  if (args.size() != 1) {
+    throw ServerConfigReadException(s, "syntax for action: mousebutton(modifiers+button)");
+  }
+
+  auto mouseInfo = s.parseMouse(args[0]);
+
+  if (name == "mousebutton") {
+    // press on activation, release on deactivation
+    rule.adoptAction(new InputFilter::MouseButtonAction(m_events, mouseInfo, true), true);
+    activate = false;
+    return new InputFilter::MouseButtonAction(m_events, mouseInfo, false);
+  }
+  return new InputFilter::MouseButtonAction(m_events, mouseInfo, name == "mouseDown");
+}
+
+InputFilter::Action *Config::parseSwitchToScreenAction(const ConfigReadContext &s, const std::vector<std::string> &args)
+{
+  if (args.size() != 1) {
+    throw ServerConfigReadException(s, "syntax for action: switchToScreen(name)");
+  }
+
+  std::string screen = args[0];
+  if (isScreen(screen)) {
+    screen = getCanonicalName(screen);
+  } else if (!screen.empty()) {
+    throw ServerConfigReadException(s, "unknown screen name in switchToScreen");
+  }
+
+  return new InputFilter::SwitchToScreenAction(m_events, screen);
+}
+
+InputFilter::Action *
+Config::parseSwitchInDirectionAction(const ConfigReadContext &s, const std::vector<std::string> &args)
+{
+  if (args.size() != 1) {
+    throw ServerConfigReadException(s, "syntax for action: switchInDirection(<left|right|up|down>)");
+  }
+
+  const Direction direction = parseDirection(args[0]);
+  if (direction == Direction::NoDirection) {
+    throw ServerConfigReadException(s, "unknown direction \"%{1}\" in switchToScreen", args[0]);
+  }
+
+  return new InputFilter::SwitchInDirectionAction(m_events, direction);
+}
+
+InputFilter::Action *
+Config::parseLockCursorToScreenAction(const ConfigReadContext &s, const std::vector<std::string> &args)
+{
+  using Action = InputFilter::LockCursorToScreenAction;
+  static const char *const syntax = "syntax for action: lockCursorToScreen([{off|on|toggle}])";
+  if (args.size() > 1) {
+    throw ServerConfigReadException(s, syntax);
+  }
+
+  auto mode = Action::kToggle;
+  if (!args.empty() && !parseToggleMode(args[0], mode)) {
+    throw ServerConfigReadException(s, syntax);
+  }
+
+  if (mode != Action::kOff) {
+    m_hasLockToScreenAction = true;
+  }
+
+  return new Action(m_events, mode);
+}
+
+InputFilter::Action *Config::parseRestartServerAction(const ConfigReadContext &s, const std::vector<std::string> &args)
+{
+  if (args.size() > 1) {
+    throw ServerConfigReadException(s, "syntax for action: restartServer([{{restart}}])");
+  }
+  if (args.size() == 1 && args[0] != "restart") {
+    throw ServerConfigReadException(s, "syntax for action: restartServer([{restart}])");
+  }
+
+  return new InputFilter::RestartServer(m_events, InputFilter::RestartServer::restart);
+}
+
+InputFilter::Action *
+Config::parseKeyboardBroadcastAction(const ConfigReadContext &s, const std::vector<std::string> &args)
+{
+  using Action = InputFilter::KeyboardBroadcastAction;
+  if (args.size() > 2) {
+    throw ServerConfigReadException(s, "syntax for action: keyboardBroadcast([{off|on|toggle}[,screens]])");
+  }
+
+  auto mode = Action::kToggle;
+  if (!args.empty() && !parseToggleMode(args[0], mode)) {
+    throw ServerConfigReadException(s, "syntax for action: keyboardBroadcast([{off|on|toggle}[,screens]])");
+  }
+
+  std::set<std::string> screens;
+  if (args.size() == 2) {
+    parseScreens(s, args[1], screens);
+  }
+
+  return new Action(m_events, mode, screens);
 }
 
 void Config::parseScreens(const ConfigReadContext &c, const std::string_view &s, std::set<std::string> &screens) const
@@ -985,21 +937,6 @@ void Config::parseScreens(const ConfigReadContext &c, const std::string_view &s,
     // next
     i = j + 1;
   }
-}
-
-//
-// Config::Name
-//
-
-Config::Name::Name(Config *config, const std::string &name) : m_config(config), m_name(config->getCanonicalName(name))
-{
-  // do nothing
-}
-
-bool Config::Name::operator==(const std::string &name) const
-{
-  std::string canonical = m_config->getCanonicalName(name);
-  return CaselessCmp::equal(canonical, m_name);
 }
 
 //
@@ -1041,11 +978,6 @@ void Config::CellEdge::init(const std::string_view &name, Direction side, const 
 Config::Interval Config::CellEdge::getInterval() const
 {
   return m_interval;
-}
-
-void Config::CellEdge::setName(const std::string_view &newName)
-{
-  m_name = newName;
 }
 
 std::string Config::CellEdge::getName() const
@@ -1117,46 +1049,6 @@ bool Config::Cell::add(const CellEdge &src, const CellEdge &dst)
   return true;
 }
 
-void Config::Cell::remove(Direction side)
-{
-  for (auto j = m_neighbors.begin(); j != m_neighbors.end();) {
-    if (j->first.getSide() == side) {
-      m_neighbors.erase(j++);
-    } else {
-      ++j;
-    }
-  }
-}
-
-void Config::Cell::remove(Direction side, float position)
-{
-  for (auto j = m_neighbors.begin(); j != m_neighbors.end(); ++j) {
-    if (j->first.getSide() == side && j->first.isInside(position)) {
-      m_neighbors.erase(j);
-      break;
-    }
-  }
-}
-void Config::Cell::remove(const Name &name)
-{
-  for (auto j = m_neighbors.begin(); j != m_neighbors.end();) {
-    if (name == j->second.getName()) {
-      m_neighbors.erase(j++);
-    } else {
-      ++j;
-    }
-  }
-}
-
-void Config::Cell::rename(const Name &oldName, const std::string &newName)
-{
-  for (auto j = m_neighbors.begin(); j != m_neighbors.end(); ++j) {
-    if (oldName == j->second.getName()) {
-      j->second.setName(newName);
-    }
-  }
-}
-
 bool Config::Cell::hasEdge(const CellEdge &edge) const
 {
   EdgeLinks::const_iterator i = m_neighbors.find(edge);
@@ -1169,7 +1061,7 @@ bool Config::Cell::overlaps(const CellEdge &edge) const
   if (i != m_neighbors.end() && i->first.overlaps(edge)) {
     return true;
   }
-  if (i != m_neighbors.begin() && (--i)->first.overlaps(edge)) {
+  if (i != m_neighbors.begin() && std::prev(i)->first.overlaps(edge)) {
     return true;
   }
   return false;
@@ -1247,7 +1139,6 @@ std::istream &operator>>(std::istream &s, Config &config)
 std::ostream &operator<<(std::ostream &s, const Config &config)
 {
   // links section
-  std::string neighbor;
   s << "section: links" << std::endl;
   for (const auto &screen : config) {
     s << "\t" << screen.c_str() << ":" << std::endl;
@@ -1331,7 +1222,7 @@ bool ConfigReadContext::operator!() const
 
 Config::Interval ConfigReadContext::parseInterval(const ArgList &args) const
 {
-  if (args.size() == 0) {
+  if (args.empty()) {
     return Config::Interval(0.0f, 1.0f);
   }
   if (args.size() != 2 || args[0].empty() || args[1].empty()) {
@@ -1394,6 +1285,9 @@ void ConfigReadContext::parseNameWithArgs(
   }
   if (line[i] != '(') {
     // no arguments
+    if (needDelim && delim.find(line[i]) == std::string::npos) {
+      throw ServerConfigReadException(*this, std::string("expected ") + delim[0]);
+    }
     index = i;
     return;
   }
@@ -1408,15 +1302,9 @@ void ConfigReadContext::parseNameWithArgs(
     std::string arg(line.substr(i, j - i));
     i = j;
 
-    // trim whitespace
-    j = arg.find_first_not_of(" \t");
-    if (j != std::string::npos) {
-      arg.erase(0, j);
-    }
-    j = arg.find_last_not_of(" \t");
-    if (j != std::string::npos) {
-      arg.erase(j + 1);
-    }
+    // trim whitespace; an empty arg is allowed, e.g. connect()
+    arg.erase(0, std::min(arg.find_first_not_of(" \t"), arg.size()));
+    arg.erase(arg.find_last_not_of(" \t") + 1);
 
     // save arg
     args.push_back(arg);
@@ -1508,22 +1396,6 @@ IPlatformScreen::ButtonInfo ConfigReadContext::parseMouse(const std::string &mou
   }
 
   return IPlatformScreen::ButtonInfo{button, mask};
-}
-
-KeyModifierMask ConfigReadContext::parseModifier(const std::string &modifiers) const
-{
-  std::string s = modifiers;
-
-  KeyModifierMask mask;
-  if (!deskflow::KeyMap::parseModifiers(s, mask)) {
-    throw ServerConfigReadException(*this, "unable to parse modifiers");
-  }
-
-  if (mask == 0) {
-    throw ServerConfigReadException(*this, "no modifiers specified");
-  }
-
-  return mask;
 }
 
 std::string ConfigReadContext::concatArgs(const ArgList &args)

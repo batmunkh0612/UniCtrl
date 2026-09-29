@@ -28,7 +28,7 @@ Mutex::~Mutex()
   ARCH->closeMutex(m_mutex);
 }
 
-Mutex &Mutex::operator=(const Mutex &)
+Mutex &Mutex::operator=(const Mutex &) // NOLINT(cert-oop54-cpp): deliberately a no-op
 {
   return *this;
 }

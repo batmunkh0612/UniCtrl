@@ -15,6 +15,7 @@
 #include <xkbcommon/xkbcommon.h>
 
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -117,7 +118,7 @@ private:
   EiScreen *m_screen = nullptr;
   IEventQueue *m_events = nullptr;
 
-  Thread *m_glibThread = nullptr;
+  std::unique_ptr<Thread> m_glibThread;
   GMainLoop *m_glibMainLoop = nullptr;
 
   XdpPortal *m_portal = nullptr;

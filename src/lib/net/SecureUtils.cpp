@@ -16,12 +16,101 @@
 
 #include <QFile>
 #include <algorithm>
+#include <cstdio>
 #include <filesystem>
 #include <stdexcept>
+
+#if defined(Q_OS_WIN)
+// lean: wincrypt.h would otherwise define X509_NAME and friends over OpenSSL's types
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
+#include <fcntl.h>
+#include <io.h>
+#include <sddl.h>
+#include <string>
+#include <vector>
+#else
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace deskflow {
 
 namespace {
+
+#if defined(Q_OS_WIN)
+// Owner, SYSTEM, Administrators, and the creating user explicitly: an elevated
+// process's files are owned by Administrators, which would lock the user out.
+std::wstring privateFileSddl()
+{
+  std::wstring sddl = L"D:P(A;;FA;;;OW)(A;;FA;;;SY)(A;;FA;;;BA)";
+
+  HANDLE token = nullptr;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+    return sddl;
+  }
+  auto tokenClose = finally([token]() { CloseHandle(token); });
+
+  DWORD size = 0;
+  GetTokenInformation(token, TokenUser, nullptr, 0, &size);
+  std::vector<BYTE> buffer(size);
+  LPWSTR sid = nullptr;
+  if (size == 0 || !GetTokenInformation(token, TokenUser, buffer.data(), size, &size) ||
+      !ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER *>(buffer.data())->User.Sid, &sid)) {
+    return sddl;
+  }
+  sddl += L"(A;;FA;;;" + std::wstring(sid) + L")";
+  LocalFree(sid);
+  return sddl;
+}
+#endif
+
+// The file will hold the private key, so it is created fresh (never reusing an
+// existing file another process may hold open) and readable only by its owner.
+FILE *createPrivateFile(const std::filesystem::path &path)
+{
+#if defined(Q_OS_WIN)
+  // The tls dir is under ProgramData, which every user can read. The DACL is
+  // applied atomically at creation, and no sharing means no other handle.
+  PSECURITY_DESCRIPTOR descriptor = nullptr;
+  if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+          privateFileSddl().c_str(), SDDL_REVISION_1, &descriptor, nullptr
+      )) {
+    return nullptr;
+  }
+  auto descriptorFree = finally([descriptor]() { LocalFree(descriptor); });
+
+  SECURITY_ATTRIBUTES attributes = {static_cast<DWORD>(sizeof(SECURITY_ATTRIBUTES)), descriptor, FALSE};
+  DeleteFileW(path.c_str());
+  HANDLE handle = CreateFileW(path.c_str(), GENERIC_WRITE, 0, &attributes, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (handle == INVALID_HANDLE_VALUE) {
+    return nullptr;
+  }
+  const int fd = _open_osfhandle(reinterpret_cast<intptr_t>(handle), _O_WRONLY);
+  if (fd == -1) {
+    CloseHandle(handle);
+    return nullptr;
+  }
+  auto *fp = _fdopen(fd, "w");
+  if (!fp) {
+    _close(fd);
+  }
+  return fp;
+#else
+  ::unlink(path.c_str());
+  const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, S_IRUSR | S_IWUSR);
+  if (fd == -1) {
+    return nullptr;
+  }
+  auto *fp = ::fdopen(fd, "w");
+  if (!fp) {
+    ::close(fd);
+  }
+  return fp;
+#endif
+}
 
 const EVP_MD *digestForType(QCryptographicHash::Algorithm type)
 {
@@ -94,22 +183,27 @@ void generatePemSelfSignedCert(const QString &path, int keyLength)
   X509_NAME_free(name);
 
   X509_sign(cert, privateKey, EVP_sha256());
-  const QFile file(path);
-  const std::filesystem::path fsPath = file.filesystemFileName();
-
-#if defined(Q_OS_WIN)
-  auto fp = _wfopen(fsPath.native().c_str(), L"w");
-#else
-  auto fp = std::fopen(fsPath.native().c_str(), "w");
-#endif
-
+  const std::filesystem::path target = QFile(path).filesystemFileName();
+  auto temp = target;
+  temp += ".tmp";
+  auto *fp = createPrivateFile(temp);
   if (!fp) {
     throw std::runtime_error("could not open certificate output path");
   }
-  auto fileClose = finally([fp]() { std::fclose(fp); });
 
-  PEM_write_PrivateKey(fp, privateKey, nullptr, nullptr, 0, nullptr, nullptr);
-  PEM_write_X509(fp, cert);
+  const bool written =
+      PEM_write_PrivateKey(fp, privateKey, nullptr, nullptr, 0, nullptr, nullptr) == 1 && PEM_write_X509(fp, cert) == 1;
+  const bool closed = std::fclose(fp) == 0;
+
+  // Renamed over the target so the old cert stays intact until the new one is complete
+  std::error_code error;
+  if (written && closed) {
+    std::filesystem::rename(temp, target, error);
+  }
+  if (!written || !closed || error) {
+    std::filesystem::remove(temp, error);
+    throw std::runtime_error("could not write certificate");
+  }
 }
 
 QString formatSSLFingerprintColumns(const QByteArray &fingerprint)
@@ -175,7 +269,7 @@ QString generateFingerprintArt(const QByteArray &rawDigest)
   int y = rows / 2;
 
   /* process raw key */
-  for (int byte : rawDigest) {
+  for (std::uint8_t byte : rawDigest) {
     /* each byte conveys four 2-bit move commands */
     for (uint32_t b = 0; b < 4; b++) {
       /* evaluate 2 bit, rest is shifted later */
@@ -189,7 +283,7 @@ QString generateFingerprintArt(const QByteArray &rawDigest)
       /* augment the field */
       if (field[x][y] < len - 2)
         field[x][y]++;
-      byte = byte >> 2;
+      byte >>= 2;
     }
   }
 

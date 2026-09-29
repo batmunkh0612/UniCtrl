@@ -11,7 +11,9 @@
 #include "common/Enums.h"
 #include "deskflow/ClipboardChunk.h"
 #include "deskflow/ClipboardTypes.h"
+#include "deskflow/DeskflowException.h"
 #include "deskflow/KeyTypes.h"
+#include "deskflow/ProtocolUtil.h"
 
 class Client;
 class ClientInfo;
@@ -69,6 +71,13 @@ protected:
   deskflow::IStream *getStream() const
   {
     return m_stream;
+  }
+
+  template <typename... Args> void readMessage(ProtocolUtil::ReadFormat<Args...> format, Args... args) const
+  {
+    if (!ProtocolUtil::readf(m_stream, format, args...)) {
+      throw BadClientException("malformed message from server");
+    }
   }
 
 private:
