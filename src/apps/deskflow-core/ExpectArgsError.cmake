@@ -5,6 +5,6 @@
 foreach(mode "" "bogus")
   execute_process(COMMAND "${CORE}" ${mode} --new-instance RESULT_VARIABLE result OUTPUT_QUIET ERROR_QUIET)
   if(NOT result EQUAL 3)
-    message(FATAL_ERROR "unictrl-core ${mode}: exit code ${result}, expected 3")
+    message(FATAL_ERROR "deskflow-core ${mode}: exit code ${result}, expected 3")
   endif()
 endforeach()

@@ -75,15 +75,6 @@ add_library(${target} STATIC
   ipc/DaemonIpcClient.h
   ipc/CoreIpcClient.cpp
   ipc/CoreIpcClient.h
-  lan/ClientScreenQueue.h
-  lan/LanBeacon.cpp
-  lan/LanBeacon.h
-  lan/LanProtocol.cpp
-  lan/LanProtocol.h
-  lan/LanSession.cpp
-  lan/LanSession.h
-  lan/Pairing.cpp
-  lan/Pairing.h
   validators/AliasValidator.cpp
   validators/AliasValidator.h
   validators/ComputerNameValidator.cpp
@@ -106,8 +97,6 @@ add_library(${target} STATIC
   validators/IpAddressValidator.h
   widgets/FingerprintPreview.cpp
   widgets/FingerprintPreview.h
-  widgets/HostJoinWidget.cpp
-  widgets/HostJoinWidget.h
   widgets/KeySequenceWidget.cpp
   widgets/KeySequenceWidget.h
   widgets/LogDock.cpp

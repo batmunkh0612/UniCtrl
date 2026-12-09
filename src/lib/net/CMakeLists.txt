@@ -37,8 +37,6 @@ add_library(net STATIC
   SocketMultiplexer.h
   SecureUtils.cpp
   SecureUtils.h
-  Spake2.cpp
-  Spake2.h
   SslLogger.cpp
   SslLogger.h
   TCPListenSocket.cpp

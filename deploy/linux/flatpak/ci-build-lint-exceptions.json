@@ -1,5 +1,5 @@
 {
-    "io.github.batmunkh0612.unictrl": [
+    "org.deskflow.deskflow": [
         "appstream-external-screenshot-url",
         "appstream-screenshots-not-mirrored-in-ostree"
     ]

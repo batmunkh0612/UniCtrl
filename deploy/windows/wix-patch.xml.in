@@ -28,14 +28,8 @@
   </CPackWiXFragment>
 
   <CPackWiXFragment Id="CM_CP_deskflow_core.exe">
-    <firewall:FirewallException Id="ServerFirewallException" Name="Deskflow Server" Program="[INSTALL_ROOT]unictrl-core.exe" Scope="any"/>
-    <firewall:FirewallException Id="ClientFirewallException" Name="Deskflow Client" Program="[INSTALL_ROOT]unictrl-core.exe" Scope="any"/>
-  </CPackWiXFragment>
-
-  <!-- Host / Join finds hosts and pairs on the local network only (ports in src/lib/gui/lan/LanProtocol.h) -->
-  <CPackWiXFragment Id="CM_CP_deskflow.exe">
-    <firewall:FirewallException Id="DiscoveryFirewallException" Name="Deskflow Discovery" Program="[INSTALL_ROOT]deskflow.exe" Protocol="udp" Port="24802" Scope="localSubnet"/>
-    <firewall:FirewallException Id="PairingFirewallException" Name="Deskflow Pairing" Program="[INSTALL_ROOT]deskflow.exe" Protocol="tcp" Port="24803" Scope="localSubnet"/>
+    <firewall:FirewallException Id="ServerFirewallException" Name="Deskflow Server" Program="[INSTALL_ROOT]deskflow-core.exe" Scope="any"/>
+    <firewall:FirewallException Id="ClientFirewallException" Name="Deskflow Client" Program="[INSTALL_ROOT]deskflow-core.exe" Scope="any"/>
   </CPackWiXFragment>
 
   <CPackWiXFragment Id="#PRODUCT">
@@ -69,7 +63,7 @@
       TerminateProcess="10" />
     <util:CloseApplication
       Id="CloseDeskflowCore"
-      Target="unictrl-core.exe"
+      Target="deskflow-core.exe"
       CloseMessage="yes"
       RebootPrompt="no"
       TerminateProcess="10" />

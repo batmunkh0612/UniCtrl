@@ -1,6 +1,6 @@
-# Building UniCtrl
+# Building Deskflow
 
-To build UniCtrl you need at least: 
+To build Deskflow you will a minimum of: 
     - [cmake] 3.24+
     - [Qt] 6.7.0+
     - [openssl] 3.0+
@@ -9,15 +9,15 @@ To build UniCtrl you need at least:
 
 > ^ Will be fetched if not found on the host system.
 
-By default a build of UniCtrl produces: 
-     - The GUI application `UniCtrl`
-     - The Core application `unictrl-core`
+By default a build of Deskflow will: 
+     - The GUI application `deskflow`
+     - The Core application `deskflow-core`
      - Documentation if [doxygen] was found on your system
      - Tests that will be run as part of the build process
 
 ## Configuration
 
-UniCtrl supports the following CMake options:
+Deskflow supports the following CMake options:
 
 |         Option           |            Description                  |   Default Value    | Additional requirements |
 :-------------------------:|:---------------------------------------:|:------------------:|:-----------------------:|

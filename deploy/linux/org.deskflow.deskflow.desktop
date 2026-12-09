@@ -4,10 +4,10 @@
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=UniCtrl
+Name=Deskflow
 Comment=Mouse and keyboard sharing utility
-Exec=unictrl
-Icon=io.github.batmunkh0612.unictrl
+Exec=deskflow
+Icon=org.deskflow.deskflow
 Terminal=false
 Categories=Utility;
 Keywords=keyboard;mouse;sharing;network;share;

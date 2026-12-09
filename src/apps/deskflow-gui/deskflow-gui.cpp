@@ -16,7 +16,6 @@
 #include "gui/MainWindow.h"
 #include "gui/Messages.h"
 #include "gui/StyleUtils.h"
-#include "gui/Theme.h"
 
 #include <QApplication>
 #include <QCommandLineParser>
@@ -43,7 +42,7 @@ using namespace deskflow::gui;
 bool checkMacAssistiveDevices();
 #endif
 
-const static auto kHeader = QStringLiteral("%1: %2\n").arg(kDisplayName, kDisplayVersion);
+const static auto kHeader = QStringLiteral("%1: %2\n").arg(kAppName, kDisplayVersion);
 
 int main(int argc, char *argv[])
 {
@@ -114,7 +113,7 @@ int main(int argc, char *argv[])
     if (!socket.waitForConnected()) {
       // If we can't connect to the other instance tell the user its running.
       // This should never happen but just incase we should show something
-      QMessageBox::information(nullptr, kDisplayName, QObject::tr("%1 is already running").arg(kDisplayName));
+      QMessageBox::information(nullptr, kAppName, QObject::tr("%1 is already running").arg(kAppName));
     }
     socket.disconnectFromServer();
     return s_exitDuplicate;
@@ -124,13 +123,11 @@ int main(int argc, char *argv[])
     QApplication::setStyle("fusion");
   }
 
-  deskflow::gui::applyTheme(app);
-
   // Sets the fallback icon path and fallback theme
   updateIconTheme();
 
   qInstallMessageHandler(deskflow::gui::messages::messageHandler);
-  qInfo("%s v%s", kDisplayName, kDisplayVersion);
+  qInfo("%s v%s", kAppName, kDisplayVersion);
 
 #if defined(Q_OS_MACOS)
 
@@ -139,7 +136,7 @@ int main(int argc, char *argv[])
         "Please drag %1 to the Applications folder, "
         "and open it from there."
     );
-    QMessageBox::information(nullptr, kDisplayName, msgBody.arg(kDisplayName));
+    QMessageBox::information(nullptr, kAppName, msgBody.arg(kAppName));
     return 1;
   }
 

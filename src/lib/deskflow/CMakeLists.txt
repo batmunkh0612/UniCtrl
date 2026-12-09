@@ -21,7 +21,6 @@ add_library(domain STATIC
   DeskflowException.cpp
   DeskflowException.h
   DisplayInvalidException.h
-  FileDragTypes.h
   IApp.h
   IClient.h
   IClipboard.cpp

@@ -2,23 +2,6 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="en_US">
 <context>
-    <name>HostJoinWidget</name>
-    <message numerus="yes">
-        <source>Computers that join will need this password instead of a code. It needs at least %n characters.</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <source>A password needs at least %n characters.</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
-        </translation>
-    </message>
-</context>
-<context>
     <name>StatusBar</name>
     <message numerus="yes">
         <source>%1 is connected, with %n client(s): %2</source>
@@ -26,23 +9,6 @@
         <translation>
             <numerusform>%1 is connected, with a client: %2</numerusform>
             <numerusform>%1 is connected, with %n clients: %2</numerusform>
-        </translation>
-    </message>
-</context>
-<context>
-    <name>deskflow::gui::lan::LanSession</name>
-    <message numerus="yes">
-        <source>A password needs at least %n characters.</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <source>Too many wrong codes. Joining is paused for %n second(s).</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
         </translation>
     </message>
 </context>

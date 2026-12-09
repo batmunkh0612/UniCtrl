@@ -3,14 +3,14 @@
 ## Supported Versions
 
 The latest minor release is supported and receives security updates:
-https://github.com/batmunkh0612/deskflow-plus/releases
+https://github.com/deskflow/deskflow/releases
 
 ## Reporting a Vulnerability
 
 Please report vulnerabilities privately, not on the public issue tracker.
 
 Use GitHub's private reporting form:
-https://github.com/batmunkh0612/deskflow-plus/security/advisories/new
+https://github.com/deskflow/deskflow/security/advisories/new
 
 That opens a draft advisory only visible to maintainers. Include a proof of concept
 if you have one.

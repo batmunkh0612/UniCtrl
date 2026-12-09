@@ -226,7 +226,7 @@ void DaemonPolicyTests::logLeavesUntrustedDir()
 
 void DaemonPolicyTests::planRefusesUntrustedDir()
 {
-  const auto core = QStringLiteral("/opt/unictrl-core");
+  const auto core = QStringLiteral("/opt/deskflow-core");
   const auto file = writeConfig(QStringLiteral("deployed.conf"), Settings::CoreMode::Server, true);
   QVERIFY(policy::planCoreStart({file, true, {}}, std::nullopt, core, m_settingsDir.path()).error.isEmpty());
   const auto plan = policy::planCoreStart({file, true, {}}, std::nullopt, core, m_dir.path());
@@ -249,15 +249,15 @@ void DaemonPolicyTests::planBuildsWideCommand()
   QVERIFY(QDir(m_dir.path()).mkpath(profile));
   const auto file = writeConfig(QStringLiteral("%1/Deskflow.conf").arg(profile), Settings::CoreMode::Client, false);
 
-  const auto plan = policy::planCoreStart({file, true, {}}, kAdmin, QStringLiteral("/opt/unictrl-core"));
+  const auto plan = policy::planCoreStart({file, true, {}}, kAdmin, QStringLiteral("/opt/deskflow-core"));
   QVERIFY2(plan.error.isEmpty(), qPrintable(plan.error));
-  QVERIFY(plan.command.starts_with(L"\"/opt/unictrl-core\" client --settings \""));
+  QVERIFY(plan.command.starts_with(L"\"/opt/deskflow-core\" client --settings \""));
   QVERIFY(plan.command.find(L"\u0411\u0430\u0442\u043c\u04e9\u043d\u0445/Deskflow.conf\"") != std::wstring::npos);
 }
 
 void DaemonPolicyTests::planRefusesBadConfigs()
 {
-  const auto core = QStringLiteral("/opt/unictrl-core");
+  const auto core = QStringLiteral("/opt/deskflow-core");
   const auto missing = QStringLiteral("%1/missing.conf").arg(m_dir.path());
   QVERIFY(!policy::planCoreStart({missing, true, {}}, kAdmin, core).error.isEmpty());
 
@@ -273,7 +273,7 @@ void DaemonPolicyTests::planRefusesBadConfigs()
 
 void DaemonPolicyTests::planElevatesOnlyForElevatedAdmins()
 {
-  const auto core = QStringLiteral("/opt/unictrl-core");
+  const auto core = QStringLiteral("/opt/deskflow-core");
   const auto file = writeConfig(QStringLiteral("elevated.conf"), Settings::CoreMode::Server, true);
 
   const auto admin = policy::planCoreStart({file, true, {}}, kAdmin, core);
