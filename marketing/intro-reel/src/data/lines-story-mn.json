@@ -1,0 +1,719 @@
+[
+  {
+    "line": 0,
+    "file": "audio/vo-story-mn/line-00.wav",
+    "caption": "Ширээн дээрх бүх computer-аа ганцхан keyboard, mouse-оор удирдаж болдог бол?",
+    "duration": 4.43,
+    "words": [
+      {
+        "text": "Ширээн",
+        "start": 0.08,
+        "end": 0.36
+      },
+      {
+        "text": "дээрх",
+        "start": 0.4,
+        "end": 0.66
+      },
+      {
+        "text": "бүх",
+        "start": 0.82,
+        "end": 0.98
+      },
+      {
+        "text": "computer-аа",
+        "start": 1.08,
+        "end": 1.76
+      },
+      {
+        "text": "ганцхан",
+        "start": 1.94,
+        "end": 2.34
+      },
+      {
+        "text": "keyboard,",
+        "start": 2.48,
+        "end": 2.9
+      },
+      {
+        "text": "mouse-оор",
+        "start": 3.0,
+        "end": 3.38
+      },
+      {
+        "text": "удирдаж",
+        "start": 3.44,
+        "end": 3.78
+      },
+      {
+        "text": "болдог",
+        "start": 3.8,
+        "end": 4.02
+      },
+      {
+        "text": "бол?",
+        "start": 4.04,
+        "end": 4.18
+      }
+    ]
+  },
+  {
+    "line": 1,
+    "file": "audio/vo-story-mn/line-01.wav",
+    "caption": "Нэмэлт төхөөрөмж, олон keyboard, mouse биш, зөвхөн ганцхан app үнэгүй шийднэ.",
+    "duration": 5.26,
+    "words": [
+      {
+        "text": "Нэмэлт",
+        "start": 0.08,
+        "end": 0.34
+      },
+      {
+        "text": "төхөөрөмж,",
+        "start": 0.38,
+        "end": 0.86
+      },
+      {
+        "text": "олон",
+        "start": 1.18,
+        "end": 1.42
+      },
+      {
+        "text": "keyboard,",
+        "start": 1.5,
+        "end": 2.02
+      },
+      {
+        "text": "mouse",
+        "start": 2.18,
+        "end": 2.48
+      },
+      {
+        "text": "биш,",
+        "start": 2.54,
+        "end": 2.72
+      },
+      {
+        "text": "зөвхөн",
+        "start": 3.16,
+        "end": 3.44
+      },
+      {
+        "text": "ганцхан",
+        "start": 3.6,
+        "end": 3.98
+      },
+      {
+        "text": "app",
+        "start": 4.06,
+        "end": 4.22
+      },
+      {
+        "text": "үнэгүй",
+        "start": 4.42,
+        "end": 4.66
+      },
+      {
+        "text": "шийднэ.",
+        "start": 4.72,
+        "end": 5.02
+      }
+    ]
+  },
+  {
+    "line": 2,
+    "file": "audio/vo-story-mn/line-02.wav",
+    "caption": "Хоёр Mac дээрээ суулгаад, нэг code оруулаад л \"Join\" дарна.",
+    "duration": 3.81,
+    "words": [
+      {
+        "text": "Хоёр",
+        "start": 0.08,
+        "end": 0.3
+      },
+      {
+        "text": "Mac",
+        "start": 0.38,
+        "end": 0.56
+      },
+      {
+        "text": "дээрээ",
+        "start": 0.62,
+        "end": 0.86
+      },
+      {
+        "text": "суулгаад,",
+        "start": 0.9,
+        "end": 1.44
+      },
+      {
+        "text": "нэг",
+        "start": 1.74,
+        "end": 1.9
+      },
+      {
+        "text": "code",
+        "start": 1.96,
+        "end": 2.18
+      },
+      {
+        "text": "оруулаад",
+        "start": 2.22,
+        "end": 2.64
+      },
+      {
+        "text": "л",
+        "start": 2.7,
+        "end": 2.74
+      },
+      {
+        "text": "\"Join\"",
+        "start": 3.02,
+        "end": 3.26
+      },
+      {
+        "text": "дарна.",
+        "start": 3.32,
+        "end": 3.56
+      }
+    ]
+  },
+  {
+    "line": 3,
+    "file": "audio/vo-story-mn/line-03.wav",
+    "caption": "Хараарай.",
+    "duration": 0.73,
+    "words": [
+      {
+        "text": "Хараарай.",
+        "start": 0.08,
+        "end": 0.48
+      }
+    ]
+  },
+  {
+    "line": 4,
+    "file": "audio/vo-story-mn/line-04.wav",
+    "caption": "Хүмүүс ийм технологид өдөр бүр хэдэн зуун доллар төлдөг.",
+    "duration": 3.75,
+    "words": [
+      {
+        "text": "Хүмүүс",
+        "start": 0.08,
+        "end": 0.439
+      },
+      {
+        "text": "ийм",
+        "start": 0.62,
+        "end": 0.8
+      },
+      {
+        "text": "технологид",
+        "start": 0.86,
+        "end": 1.42
+      },
+      {
+        "text": "өдөр",
+        "start": 1.58,
+        "end": 1.8
+      },
+      {
+        "text": "бүр",
+        "start": 1.86,
+        "end": 2.06
+      },
+      {
+        "text": "хэдэн",
+        "start": 2.14,
+        "end": 2.46
+      },
+      {
+        "text": "зуун",
+        "start": 2.58,
+        "end": 2.78
+      },
+      {
+        "text": "доллар",
+        "start": 2.82,
+        "end": 3.1
+      },
+      {
+        "text": "төлдөг.",
+        "start": 3.16,
+        "end": 3.5
+      }
+    ]
+  },
+  {
+    "line": 5,
+    "file": "audio/vo-story-mn/line-05.wav",
+    "caption": "Одоо зүгээр л mouse-аа хөдөлгө.",
+    "duration": 1.88,
+    "words": [
+      {
+        "text": "Одоо",
+        "start": 0.08,
+        "end": 0.24
+      },
+      {
+        "text": "зүгээр",
+        "start": 0.38,
+        "end": 0.72
+      },
+      {
+        "text": "л",
+        "start": 0.78,
+        "end": 0.86
+      },
+      {
+        "text": "mouse-аа",
+        "start": 0.94,
+        "end": 1.32
+      },
+      {
+        "text": "хөдөлгө.",
+        "start": 1.36,
+        "end": 1.68
+      }
+    ]
+  },
+  {
+    "line": 6,
+    "file": "audio/vo-story-mn/line-06.wav",
+    "caption": "Cursor чинь шууд шилжинэ, keyboard чинь бас ажиллана. Copy-дсон текст, file-аа шууд зөөнө.",
+    "duration": 5.86,
+    "words": [
+      {
+        "text": "Cursor",
+        "start": 0.08,
+        "end": 0.4
+      },
+      {
+        "text": "чинь",
+        "start": 0.48,
+        "end": 0.62
+      },
+      {
+        "text": "шууд",
+        "start": 0.78,
+        "end": 1.02
+      },
+      {
+        "text": "шилжинэ,",
+        "start": 1.08,
+        "end": 1.44
+      },
+      {
+        "text": "keyboard",
+        "start": 1.76,
+        "end": 2.14
+      },
+      {
+        "text": "чинь",
+        "start": 2.18,
+        "end": 2.3
+      },
+      {
+        "text": "бас",
+        "start": 2.44,
+        "end": 2.6
+      },
+      {
+        "text": "ажиллана.",
+        "start": 2.66,
+        "end": 3.06
+      },
+      {
+        "text": "Copy-дсон",
+        "start": 3.42,
+        "end": 3.9
+      },
+      {
+        "text": "текст,",
+        "start": 3.98,
+        "end": 4.3
+      },
+      {
+        "text": "file-аа",
+        "start": 4.58,
+        "end": 4.94
+      },
+      {
+        "text": "шууд",
+        "start": 5.1,
+        "end": 5.36
+      },
+      {
+        "text": "зөөнө.",
+        "start": 5.38,
+        "end": 5.64
+      }
+    ]
+  },
+  {
+    "line": 7,
+    "file": "audio/vo-story-mn/line-07.wav",
+    "caption": "Copy, paste, Mac-ын gestures — бүгд саадгүй ажиллана.",
+    "duration": 4.029,
+    "words": [
+      {
+        "text": "Copy,",
+        "start": 0.08,
+        "end": 0.54
+      },
+      {
+        "text": "paste,",
+        "start": 0.78,
+        "end": 1.24
+      },
+      {
+        "text": "Mac-ын",
+        "start": 1.48,
+        "end": 1.86
+      },
+      {
+        "text": "gestures",
+        "start": 1.94,
+        "end": 2.4
+      },
+      {
+        "text": "—",
+        "start": 2.7,
+        "end": 2.701
+      },
+      {
+        "text": "бүгд",
+        "start": 2.74,
+        "end": 3.04
+      },
+      {
+        "text": "саадгүй",
+        "start": 3.1,
+        "end": 3.44
+      },
+      {
+        "text": "ажиллана.",
+        "start": 3.5,
+        "end": 3.84
+      }
+    ]
+  },
+  {
+    "line": 8,
+    "file": "audio/vo-story-mn/line-08.wav",
+    "caption": "Хэдхэн секундэд бэлэн.",
+    "duration": 1.611,
+    "words": [
+      {
+        "text": "Хэдхэн",
+        "start": 0.08,
+        "end": 0.4
+      },
+      {
+        "text": "секундэд",
+        "start": 0.461,
+        "end": 0.881
+      },
+      {
+        "text": "бэлэн.",
+        "start": 1.021,
+        "end": 1.361
+      }
+    ]
+  },
+  {
+    "line": 9,
+    "file": "audio/vo-story-mn/line-09.wav",
+    "caption": "UniCtrl — Таны бүх Mac-ыг холбох ганц application.",
+    "duration": 3.67,
+    "words": [
+      {
+        "text": "UniCtrl",
+        "start": 0.08,
+        "end": 0.82
+      },
+      {
+        "text": "—",
+        "start": 1.02,
+        "end": 1.021
+      },
+      {
+        "text": "Таны",
+        "start": 1.08,
+        "end": 1.26
+      },
+      {
+        "text": "бүх",
+        "start": 1.44,
+        "end": 1.64
+      },
+      {
+        "text": "Mac-ыг",
+        "start": 1.7,
+        "end": 2.0
+      },
+      {
+        "text": "холбох",
+        "start": 2.02,
+        "end": 2.36
+      },
+      {
+        "text": "ганц",
+        "start": 2.56,
+        "end": 2.78
+      },
+      {
+        "text": "application.",
+        "start": 2.84,
+        "end": 3.48
+      }
+    ]
+  },
+  {
+    "line": 10,
+    "file": "audio/vo-story-mn/line-10.wav",
+    "caption": "Сая харсан бүх computer-ыг ганцхан keyboard, mouse-оор удирдчихлаа.",
+    "duration": 3.95,
+    "words": [
+      {
+        "text": "Сая",
+        "start": 0.08,
+        "end": 0.24
+      },
+      {
+        "text": "харсан",
+        "start": 0.26,
+        "end": 0.6
+      },
+      {
+        "text": "бүх",
+        "start": 0.72,
+        "end": 0.92
+      },
+      {
+        "text": "computer-ыг",
+        "start": 0.96,
+        "end": 1.52
+      },
+      {
+        "text": "ганцхан",
+        "start": 1.68,
+        "end": 2.14
+      },
+      {
+        "text": "keyboard,",
+        "start": 2.18,
+        "end": 2.6
+      },
+      {
+        "text": "mouse-оор",
+        "start": 2.66,
+        "end": 3.0
+      },
+      {
+        "text": "удирдчихлаа.",
+        "start": 3.06,
+        "end": 3.7
+      }
+    ]
+  },
+  {
+    "line": 11,
+    "file": "audio/vo-story-mn/line-11.wav",
+    "caption": "Тэгээд яг одоо бодож байгаа байх... ийм юм үнэгүй байх нь юу л бол.",
+    "duration": 4.13,
+    "words": [
+      {
+        "text": "Тэгээд",
+        "start": 0.08,
+        "end": 0.38
+      },
+      {
+        "text": "яг",
+        "start": 0.54,
+        "end": 0.68
+      },
+      {
+        "text": "одоо",
+        "start": 0.74,
+        "end": 0.94
+      },
+      {
+        "text": "бодож",
+        "start": 0.96,
+        "end": 1.24
+      },
+      {
+        "text": "байгаа",
+        "start": 1.241,
+        "end": 1.42
+      },
+      {
+        "text": "байх...",
+        "start": 1.44,
+        "end": 1.66
+      },
+      {
+        "text": "ийм",
+        "start": 2.14,
+        "end": 2.38
+      },
+      {
+        "text": "юм",
+        "start": 2.44,
+        "end": 2.56
+      },
+      {
+        "text": "үнэгүй",
+        "start": 2.64,
+        "end": 2.88
+      },
+      {
+        "text": "байх",
+        "start": 2.9,
+        "end": 3.08
+      },
+      {
+        "text": "нь",
+        "start": 3.18,
+        "end": 3.28
+      },
+      {
+        "text": "юу",
+        "start": 3.38,
+        "end": 3.58
+      },
+      {
+        "text": "л",
+        "start": 3.62,
+        "end": 3.66
+      },
+      {
+        "text": "бол.",
+        "start": 3.68,
+        "end": 3.88
+      }
+    ]
+  },
+  {
+    "line": 12,
+    "file": "audio/vo-story-mn/line-12.wav",
+    "caption": "Авмаар байна уу? Биднийг дагаад UNICTRL гэж коммент бичээрэй. Линкийг нь явуулъя.",
+    "duration": 4.91,
+    "words": [
+      {
+        "text": "Авмаар",
+        "start": 0.08,
+        "end": 0.36
+      },
+      {
+        "text": "байна",
+        "start": 0.38,
+        "end": 0.5
+      },
+      {
+        "text": "уу?",
+        "start": 0.58,
+        "end": 0.64
+      },
+      {
+        "text": "Биднийг",
+        "start": 1.0,
+        "end": 1.28
+      },
+      {
+        "text": "дагаад",
+        "start": 1.32,
+        "end": 1.64
+      },
+      {
+        "text": "UNICTRL",
+        "start": 1.82,
+        "end": 2.44
+      },
+      {
+        "text": "гэж",
+        "start": 2.5,
+        "end": 2.66
+      },
+      {
+        "text": "коммент",
+        "start": 2.78,
+        "end": 3.06
+      },
+      {
+        "text": "бичээрэй.",
+        "start": 3.1,
+        "end": 3.48
+      },
+      {
+        "text": "Линкийг",
+        "start": 3.88,
+        "end": 4.18
+      },
+      {
+        "text": "нь",
+        "start": 4.24,
+        "end": 4.3
+      },
+      {
+        "text": "явуулъя.",
+        "start": 4.34,
+        "end": 4.66
+      }
+    ]
+  },
+  {
+    "line": 13,
+    "file": "audio/vo-story-mn/line-13.wav",
+    "caption": "Үгүй ээ, туршилтын хувилбар биш. Үнэгүй. Үүрд. Бас open-source.",
+    "duration": 5.185,
+    "words": [
+      {
+        "text": "Үгүй",
+        "start": 0.08,
+        "end": 0.28
+      },
+      {
+        "text": "ээ,",
+        "start": 0.38,
+        "end": 0.62
+      },
+      {
+        "text": "туршилтын",
+        "start": 0.78,
+        "end": 1.28
+      },
+      {
+        "text": "хувилбар",
+        "start": 1.3,
+        "end": 1.66
+      },
+      {
+        "text": "биш.",
+        "start": 1.7,
+        "end": 1.92
+      },
+      {
+        "text": "Үнэгүй.",
+        "start": 2.38,
+        "end": 2.8
+      },
+      {
+        "text": "Үүрд.",
+        "start": 3.18,
+        "end": 3.58
+      },
+      {
+        "text": "Бас",
+        "start": 3.94,
+        "end": 4.16
+      },
+      {
+        "text": "open-source.",
+        "start": 4.34,
+        "end": 5.06
+      }
+    ]
+  }
+]

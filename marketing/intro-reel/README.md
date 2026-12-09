@@ -27,4 +27,20 @@ the voice script is `LINES` in `tools/tts.py` (re-run the three voice steps afte
 
 Rendering without music: `npx remotion render src/index.ts IntroReel out/no-music.mp4 --props='{"music":false}'`.
 
-See [CREDITS.md](CREDITS.md) for the voice, music and motion sources.
+## Story reel (`StoryReel`)
+
+A 48 s reel that follows the structure of a reference ad beat for beat: hook over a mountain sky, "Not a KVM switch…
+Just this", laptops on the clouds with a dive into the Join button, the price of a KVM box, the features, the logo
+pulling back onto a laptop, "no way it's free" in space, a comment-for-the-link CTA for @corex.software, and an honest
+"free forever, open source" twist with Kee, a pixel keycap mascot. Source in `src/story/`.
+
+```sh
+PYTORCH_ENABLE_MPS_FALLBACK=1 ~/.local/share/chatterbox/bin/python tools/tts_chatterbox.py   # public/audio/vo-story
+whisper public/audio/vo-story/line-*.wav --model base.en --word_timestamps True --output_format json --output_dir /tmp/vo-story --fp16 False
+python3 tools/align.py /tmp/vo-story src/data/lines-story.json
+npm run render:story && npm run master:story   # out/unictrl-story-reel-master.mp4
+```
+
+Gaps between lines and shot boundaries are derived from the voice timings in `src/story/timeline.ts`.
+
+See [CREDITS.md](CREDITS.md) for the voice, music, photo and motion sources.

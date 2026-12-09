@@ -1,6 +1,8 @@
 import React from 'react';
 import {AbsoluteFill, Composition, Sequence} from 'remotion';
 import {Sound} from './Sound';
+import {StoryReel} from './story/StoryReel';
+import {TOTAL as STORY_TOTAL} from './story/timeline';
 import {Captions} from './shots/Captions';
 import {FeatureList} from './shots/FeatureList';
 import {FlyingWordsHook} from './shots/FlyingWordsHook';
@@ -25,5 +27,8 @@ const IntroReel: React.FC<{music: boolean}> = ({music}) => (
 );
 
 export const Root: React.FC = () => (
-  <Composition id="IntroReel" component={IntroReel} durationInFrames={TOTAL} fps={FPS} width={W} height={H} defaultProps={{music: true}} />
+  <>
+    <Composition id="IntroReel" component={IntroReel} durationInFrames={TOTAL} fps={FPS} width={W} height={H} defaultProps={{music: true}} />
+    <Composition id="StoryReel" component={StoryReel} durationInFrames={STORY_TOTAL} fps={FPS} width={W} height={H} defaultProps={{music: true}} />
+  </>
 );

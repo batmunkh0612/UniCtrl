@@ -93,6 +93,48 @@ def chime() -> np.ndarray:
     return out * 0.7
 
 
+# soft, low set for the story reel: transitions should be felt more than heard
+
+
+def whoosh_soft(length=0.75) -> np.ndarray:
+    n = int(length * RATE)
+    x = np.linspace(0, 1, n)
+    shape = np.sin(np.pi * x) ** 1.6
+    sweep = 120 + 780 * np.sin(np.pi * x) ** 2
+    air = rng.normal(0, 1, n)
+    for _ in range(4):
+        air = lowpass(air, sweep)
+    swell = np.sin(2 * np.pi * np.cumsum(70 + 30 * x) / RATE) * 0.35
+    return (air * 6 + swell) * shape
+
+
+def thump_soft() -> np.ndarray:
+    x = t(0.5)
+    body = np.sin(2 * np.pi * np.cumsum(46 + 40 * np.exp(-x / 0.04)) / RATE) * env(len(x), 0.004, 0.16)
+    return body + lowpass(lowpass(rng.normal(0, 1, len(x)), 180), 180) * env(len(x), 0.002, 0.05) * 0.6
+
+
+def tap_soft() -> np.ndarray:
+    x = t(0.09)
+    return np.sin(2 * np.pi * 620 * x) * env(len(x), 0.002, 0.02) + lowpass(lowpass(rng.normal(0, 1, len(x)), 600), 600) * env(len(x), 0.001, 0.008) * 0.3
+
+
+def bell_soft(base=660.0, length=1.4) -> np.ndarray:
+    x = t(length)
+    tone = sum(a * np.sin(2 * np.pi * base * k * x) * env(len(x), 0.012, length / (2.5 + k)) for k, a in [(1, 1.0), (2.0, 0.25), (3.0, 0.08)])
+    return lowpass(tone, 2400)
+
+
+def riser_soft(length=1.3) -> np.ndarray:
+    x = t(length)
+    ramp = (x / length) ** 2
+    air = rng.normal(0, 1, len(x))
+    for _ in range(4):
+        air = lowpass(air, 150 + 1400 * ramp)
+    air = air * 5
+    return air * ramp * np.minimum(1, (length - x) / 0.08)
+
+
 def write(name: str, x: np.ndarray, gain=0.5) -> None:
     peak = np.max(np.abs(x)) or 1
     sf.write(OUT / f"{name}.wav", np.stack([x, x], axis=1) / peak * gain, RATE)
@@ -109,6 +151,11 @@ def main() -> None:
     write("impact", impact(), 0.75)
     write("pen", pen(), 0.18)
     write("chime", chime(), 0.45)
+    write("whoosh-soft", whoosh_soft(), 0.45)
+    write("thump-soft", thump_soft(), 0.6)
+    write("tap-soft", tap_soft(), 0.35)
+    write("bell-soft", bell_soft(), 0.35)
+    write("riser-soft", riser_soft(), 0.35)
     print("sfx written to", OUT)
 
 
