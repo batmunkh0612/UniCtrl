@@ -2,14 +2,14 @@
 # SPDX-FileCopyrightText: (C) 2026 Deskflow Developers
 # SPDX-License-Identifier: MIT
 
-# Runs a unictrl-core server and client against each other over TLS on 127.0.0.1 under Xvfb,
+# Runs a deskflow-core server and client against each other over TLS on 127.0.0.1 under Xvfb,
 # with peer fingerprint checks on both sides, and fails unless the client connects and both
 # processes then shut down cleanly.
-# Needs Xvfb and openssl. Usage: e2e-linux.sh [path/to/unictrl-core]
+# Needs Xvfb and openssl. Usage: e2e-linux.sh [path/to/deskflow-core]
 
 set -euo pipefail
 
-core=${1:-unictrl-core}
+core=${1:-deskflow-core}
 # fixed defaults suit one run per CI container; set E2E_PORT/E2E_DISPLAY when sharing a host
 port=${E2E_PORT:-24811}
 display=${E2E_DISPLAY:-:99}

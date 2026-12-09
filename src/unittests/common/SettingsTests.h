@@ -25,10 +25,6 @@ private Q_SLOTS:
   void checkValidSettings();
   void checkCleanScreenName();
   void checkCleanScreenName_LongName();
-  void checkDisplayName();
-  void checkHostId();
-  void checkHostingEnabled();
-  void checkLanSettingsKept();
   void checkClearState();
   void concurrentAccess();
 

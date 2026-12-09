@@ -189,9 +189,9 @@ void SettingsDialog::setLogToFile(bool logToFile)
 void SettingsDialog::resetAllSettings()
 {
   auto result = QMessageBox::question(
-      this, tr("%1 Clear Settings").arg(kDisplayName),
+      this, tr("%1 Clear Settings").arg(kAppName),
       tr("<p>Are you sure you want to clear all settings and restart %1?</p> <p>This action cannot be undone.</p>")
-          .arg(kDisplayName)
+          .arg(kAppName)
   );
   if (result == QMessageBox::Yes)
     Q_EMIT requestRemoveAllSettings();

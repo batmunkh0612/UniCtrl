@@ -3,7 +3,6 @@
 
 add_subdirectory(config)
 add_subdirectory(core)
-add_subdirectory(lan)
 
 create_test(
   NAME LoggerTests
@@ -25,11 +24,3 @@ create_test(
   SOURCE IpcClientTests.cpp
   WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/gui"
 )
-
-create_test(
-  NAME HostJoinWidgetTests
-  DEPENDS gui
-  SOURCE HostJoinWidgetTests.cpp
-  WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/gui"
-)
-set_tests_properties(HostJoinWidgetTests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)

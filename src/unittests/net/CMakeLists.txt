@@ -52,11 +52,3 @@ create_test(
   SOURCE SecureSocketTests.cpp
   WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/net"
 )
-
-create_test(
-  NAME Spake2Tests
-  DEPENDS net
-  LIBS base arch io ${extra_libs}
-  SOURCE Spake2Tests.cpp
-  WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/net"
-)

@@ -1,0 +1,766 @@
+# All-in-one continuous integration (CI) workflow.
+# Runs on all platforms (Windows, macOS, and Linux)
+# for all events (pull request, release, and schedule).
+
+name: Continuous Integration
+
+on:
+  push:
+    branches: [master]
+    tags:
+      - "v*"
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  GIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+  PACKAGE_PREFIX: "deskflow"
+  PACKAGE_PATH: ./dist
+  CMAKE_CONFIGURE: "cmake -Bbuild -DCMAKE_BUILD_TYPE=Release -DSKIP_BUILD_TESTS=ON -DCMAKE_COMPILE_WARNING_AS_ERROR=ON"
+
+jobs:
+  # Quality gate to allow PR merge, used in the branch protection rules.
+  ci-passed:
+    runs-on: ubuntu-latest
+    needs: [main-build, test-results, unix, flatpak, sanitizers, lint-clang-tidy, lint-ci-scripts]
+    if: always()
+    permissions: {}
+
+    steps:
+      - name: Check all steps passed
+        run: |
+          # clang-tidy only runs on pull requests, so skipped is fine
+          tidy=${{needs.lint-clang-tidy.result}}
+          if [[ ${{needs.main-build.result}} == 'success' && ${{needs.test-results.result}} == 'success' && ${{needs.unix.result}} == 'success' && ${{needs.flatpak.result}} == 'success' && ${{needs.sanitizers.result}} == 'success' && ${{needs.lint-ci-scripts.result}} == 'success' && ( $tidy == 'success' || $tidy == 'skipped' ) ]]; then
+            echo "✅ CI passed" > $GITHUB_STEP_SUMMARY
+          else
+            exit 1
+          fi
+
+  # Summary of test results, combined from test result artifacts.
+  # Runs even if the tests fail to provide a summary of the failures.
+  test-results:
+    needs: main-build
+    if: always() && needs.main-build.result != 'skipped'
+
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Test summary
+        uses: ./.github/actions/test-summary
+
+  # Digest-pinned container images, from .github/ci-images/Dockerfile (bumped by Dependabot)
+  images:
+    uses: ./.github/workflows/ci-images.yml
+
+  lint-reuse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: REUSE Compliance Check
+        uses: fsfe/reuse-action@bb774aa972c2a89ff34781233d275075cbddf542 # v5.0.0
+
+  # Self-tests for the CI's own scripts: the test runner and the pinned container images.
+  lint-ci-scripts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Install Xvfb
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -qq --no-install-recommends xvfb xauth
+
+      - name: Test run-ctest.sh
+        run: bash .github/actions/run-tests/run-ctest-test.sh
+
+      - name: Check pinned CI images
+        run: bash .github/ci-images/test.sh
+
+  lint-clang:
+    needs: [lint-reuse]
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Lint Checker
+        uses: ./.github/actions/lint-clang
+
+  # Blocking: any .clang-tidy finding on a changed line fails ci-passed.
+  lint-clang-tidy:
+    needs: [lint-clang, images]
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    container: ${{ fromJSON(needs.images.outputs.refs)['debian:trixie-slim'] }}
+    timeout-minutes: 30
+
+    steps:
+      - name: Install container dependencies
+        run: |
+          apt update -qqq > /dev/null
+          apt install -qqq git clang-tidy python3 > /dev/null
+
+      - name: Fancy Checkout
+        uses: sithlord48/fancy-checkout@8db15be361005e6d51b0a3b51b39bebd4cde170c # v2.0.0
+
+      - name: Install dependencies
+        uses: ./.github/actions/install-dependencies
+        with:
+          like: "debian"
+
+      # Building generates the moc/uic headers the compile database refers to
+      - name: Build
+        run: |
+          cmake -B build -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DSKIP_BUILD_TESTS=ON
+          cmake --build build -j4
+
+      - name: clang-tidy on changed lines
+        shell: bash
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          base="origin/$BASE_REF"
+          # Only sources in the compile database; platform files for other OSes can't be parsed here
+          files=$(git diff --name-only "$base...HEAD" -- 'src/*.cpp' | while read -r f; do
+            if grep -qF "/$f\"" build/compile_commands.json; then echo "$f"; fi
+          done)
+          if [ -z "$files" ]; then
+            echo "No changed sources to check"
+            exit 0
+          fi
+          tidy_diff=$(ls /usr/bin/clang-tidy-diff*.py | head -1)
+          git diff -U0 "$base...HEAD" -- $files | python3 "$tidy_diff" -p1 -path build -quiet -j4 | tee clang-tidy.log
+          if grep -qE "(warning|error):" clang-tidy.log; then
+            echo "::error::clang-tidy reported findings on changed lines, see the step log"
+            exit 1
+          fi
+
+  # AddressSanitizer + UndefinedBehaviorSanitizer over the unit tests and the fuzz corpora, and
+  # ThreadSanitizer over the non-GUI suites; both blocking. Qt isn't built with TSan, so its own
+  # synchronisation is invisible to it: src/unittests/tsan.supp covers the QtTest watchdog.
+  sanitizers:
+    needs: [lint-clang, images]
+    name: linux-${{ matrix.sanitizer.name }}
+    runs-on: ubuntu-latest
+    container:
+      image: ${{ fromJSON(needs.images.outputs.refs)['debian:trixie-slim'] }}
+      # LeakSanitizer stops the process's threads with ptrace
+      options: --cap-add=SYS_PTRACE
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer:
+          - name: asan-ubsan
+            flags: "address;undefined"
+            fuzzing: "ON"
+            ctest-args: ""
+          - name: tsan
+            flags: "thread"
+            fuzzing: "OFF"
+            # base/mt/net/server/client/ipc only; Qt-heavy tests need a TSan-built Qt
+            ctest-args: '-R "^(ArchTests|StringTests|UnicodeTests|LogTests|FileLogOutputterTests|BaseExceptionTests|EventQueueTests|SecureUtilsTests|Fingerprint.*Tests|SocketTests|TCPListenSocketTests|SecureSocketTests|ServerConfigTests|ServerTests|ClientProxyTests|ClientListenerTests|ServerProxyTests|Ipc.*Tests)$"'
+
+    steps:
+      - name: Install container dependencies
+        run: |
+          apt update -qqq > /dev/null
+          apt install -qqq git > /dev/null
+
+      - name: Fancy Checkout
+        uses: sithlord48/fancy-checkout@8db15be361005e6d51b0a3b51b39bebd4cde170c # v2.0.0
+
+      - name: Install dependencies
+        uses: ./.github/actions/install-dependencies
+        with:
+          like: "debian"
+
+      - name: Configure
+        run: >-
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DSKIP_BUILD_TESTS=ON -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+          "-DENABLE_SANITIZERS=${{ matrix.sanitizer.flags }}" -DENABLE_FUZZING=${{ matrix.sanitizer.fuzzing }}
+
+      - name: Build
+        run: cmake --build build -j4
+
+      - name: Tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+          ASAN_OPTIONS: detect_leaks=1
+          UBSAN_OPTIONS: print_stacktrace=1
+        shell: bash
+        run: |
+          export TSAN_OPTIONS="second_deadlock_stack=1 suppressions=$PWD/src/unittests/tsan.supp"
+          bash .github/actions/run-tests/run-ctest.sh build -j4 ${{ matrix.sanitizer.ctest-args }}
+
+  # Advisory: about a minute of libFuzzer per target, starting from the committed corpora.
+  fuzz-smoke:
+    needs: [lint-clang, images]
+    runs-on: ubuntu-latest
+    container:
+      image: ${{ fromJSON(needs.images.outputs.refs)['debian:trixie-slim'] }}
+      options: --cap-add=SYS_PTRACE
+    timeout-minutes: 40
+    continue-on-error: true
+    env:
+      FUZZERS: >-
+        ProtocolUtilFuzzer ClipboardChunkFuzzer ClipboardUnmarshallFuzzer PacketStreamFilterFuzzer
+        ServerConfigFuzzer IpcServerFuzzer IpcClientFuzzer ClientProxyFuzzer
+
+    steps:
+      - name: Install container dependencies
+        run: |
+          apt update -qqq > /dev/null
+          apt install -qqq git clang libclang-rt-dev lld > /dev/null
+
+      - name: Fancy Checkout
+        uses: sithlord48/fancy-checkout@8db15be361005e6d51b0a3b51b39bebd4cde170c # v2.0.0
+
+      - name: Install dependencies
+        uses: ./.github/actions/install-dependencies
+        with:
+          like: "debian"
+
+      - name: Configure
+        env:
+          CC: clang
+          CXX: clang++
+        run: >-
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS=-O1 -DSKIP_BUILD_TESTS=ON -DBUILD_TESTS=OFF
+          -DENABLE_FUZZING=ON "-DENABLE_SANITIZERS=address;undefined"
+
+      - name: Build
+        run: cmake --build build -j4 --target $FUZZERS
+
+      - name: Fuzz
+        shell: bash
+        env:
+          # relative: github.workspace is the host path, not the container mount
+          LSAN_OPTIONS: suppressions=src/fuzz/lsan.supp
+        run: |
+          mkdir -p crashes
+          failed=""
+          for fuzzer in $FUZZERS; do
+            mkdir -p "corpus/$fuzzer"
+            if ! build/bin/$fuzzer -max_total_time=60 -rss_limit_mb=2048 -timeout=30 -artifact_prefix="crashes/$fuzzer-" \
+                "corpus/$fuzzer" "src/fuzz/corpus/$fuzzer"; then
+              failed="$failed $fuzzer"
+            fi
+          done
+          if [ -n "$failed" ]; then
+            echo "::error::fuzzers found crashes:$failed"
+            exit 1
+          fi
+
+      - name: Upload crashes
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: fuzz-crashes
+          path: crashes
+
+  main-build:
+    needs: [lint-clang, images]
+    name: ${{ matrix.target.name }}
+    runs-on: ${{ matrix.target.runs-on }}
+    # an image missing from .github/ci-images/Dockerfile fails to pull instead of running on the host
+    container: ${{ matrix.target.container && (fromJSON(needs.images.outputs.refs)[matrix.target.container] || format('unpinned-ci-image/{0}', matrix.target.container)) || '' }}
+    timeout-minutes: ${{ matrix.target.timeout }}
+    env:
+      # Forks and PRs have no signing secrets; skip signing instead of failing.
+      APPLE_SIGNING: ${{ ((github.ref == 'refs/heads/master') || contains(github.ref, '/tags/v')) && secrets.APPLE_CODESIGN_P12 != '' && secrets.APPLE_CODESIGN_DEV != '' && secrets.APPLE_NOTARIZE_ID != '' }}
+    strategy:
+      # Normally, we want to fail fast, but in this case we shouldn't since one target may
+      # fail due to transient issues unrelated to the build.
+      fail-fast: false
+
+      matrix:
+        target:
+          - name: "windows-2022-x64"
+            runs-on: "windows-2022"
+            timeout: 30
+            config-args: "-G Ninja"
+            vcpkg-triplet: x64-windows-release
+            arch: "amd64"
+            qt-version: 6.11.3
+
+          - name: "windows-2022-arm64"
+            runs-on: "windows-11-arm"
+            timeout: 30
+            config-args: "-G Ninja"
+            vcpkg-triplet: arm64-windows
+            arch: "arm64"
+            qt-version: 6.11.3
+
+          - name: "macos-arm64"
+            runs-on: macos-15
+            timeout: 20
+            qt-version: 6.11.3
+            config-args: '-DCMAKE_OSX_ARCHITECTURES="arm64" -DCMAKE_OSX_DEPLOYMENT_TARGET=14 ${APPLE_CODESIGN_DEV:+-DAPPLE_CODESIGN_DEV="$APPLE_CODESIGN_DEV"}'
+
+          # Same Qt as arm64: the open-source 6.8 LTS gets no more public patches, and Qt 6.11
+          # needs macOS 13, so Intel Macs on macOS 12 (itself out of Apple's security support)
+          # have to stay on an older release.
+          - name: "macos-x64"
+            runs-on: macos-15-intel
+            timeout: 30
+            qt-version: 6.11.3
+            config-args: '-DCMAKE_OSX_ARCHITECTURES="x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=13 -DCMAKE_OSX_SYSROOT=/Applications/Xcode_16.4.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk ${APPLE_CODESIGN_DEV:+-DAPPLE_CODESIGN_DEV="$APPLE_CODESIGN_DEV"}'
+
+          - name: "debian-x86_64"
+            runs-on: ubuntu-latest
+            container: debian:stable-slim
+            like: "debian"
+            timeout: 20
+            config-args: "-G Ninja -DCMAKE_INSTALL_PREFIX=/usr"
+
+          - name: "debian-arm64"
+            runs-on: ubuntu-24.04-arm
+            container: debian:stable-slim
+            like: "debian"
+            timeout: 20
+            config-args: "-G Ninja -DCMAKE_INSTALL_PREFIX=/usr"
+
+          - name: "debian-testing-x86_64"
+            runs-on: ubuntu-latest
+            container: debian:testing-slim
+            like: "debian"
+            timeout: 20
+            config-args: "-G Ninja -DCMAKE_INSTALL_PREFIX=/usr"
+
+          - name: "debian-testing-arm64"
+            runs-on: ubuntu-24.04-arm
+            container: debian:testing-slim
+            like: "debian"
+            timeout: 20
+            config-args: "-G Ninja -DCMAKE_INSTALL_PREFIX=/usr"
+
+          - name: "fedora-stable-x86_64"
+            runs-on: ubuntu-latest
+            container: fedora:latest
+            like: "fedora"
+            timeout: 20
+            config-args: "-G Ninja -DCMAKE_INSTALL_PREFIX=/usr"
+
+          - name: "fedora-stable-arm64"
+            runs-on: ubuntu-24.04-arm
+            container: fedora:latest
+            like: "fedora"
+            timeout: 20
+            config-args: "-G Ninja -DCMAKE_INSTALL_PREFIX=/usr"
+
+          - name: "fedora-rawhide-x86_64"
+            runs-on: ubuntu-latest
+            container: fedora:rawhide
+            like: "fedora"
+            timeout: 20
+            config-args: "-G Ninja -DCMAKE_INSTALL_PREFIX=/usr"
+
+          - name: "fedora-rawhide-arm64"
+            runs-on: ubuntu-24.04-arm
+            container: fedora:rawhide
+            like: "fedora"
+            timeout: 20
+            config-args: "-G Ninja -DCMAKE_INSTALL_PREFIX=/usr"
+
+          - name: "opensuse-x86_64"
+            runs-on: ubuntu-latest
+            container: opensuse/tumbleweed:latest
+            like: "suse"
+            timeout: 20
+            config-args: "-G Ninja -DCMAKE_INSTALL_PREFIX=/usr"
+
+          - name: "opensuse-arm64"
+            runs-on: ubuntu-24.04-arm
+            container: opensuse/tumbleweed:latest
+            like: "suse"
+            timeout: 20
+            config-args: "-G Ninja -DCMAKE_INSTALL_PREFIX=/usr"
+
+          - name: "archlinux-x86_64"
+            runs-on: ubuntu-latest
+            container: archlinux:latest
+            like: "arch"
+            timeout: 20
+            config-args: "-G Ninja -DCMAKE_INSTALL_PREFIX=/usr -DBUILD_DEV_DOCS=ON"
+
+          - name: "ubuntu-latest-x86_64"
+            runs-on: ubuntu-latest
+            container: ubuntu:latest
+            like: "debian"
+            timeout: 20
+            config-args: "-G Ninja -DCMAKE_INSTALL_PREFIX=/usr"
+
+          - name: "ubuntu-latest-arm64"
+            runs-on: ubuntu-24.04-arm
+            container: ubuntu:latest
+            like: "debian"
+            timeout: 20
+            config-args: "-G Ninja -DCMAKE_INSTALL_PREFIX=/usr"
+
+          - name: "ubuntu-devel-x86_64"
+            runs-on: ubuntu-latest
+            container: ubuntu:devel
+            like: "debian"
+            timeout: 20
+            config-args: "-G Ninja -DCMAKE_INSTALL_PREFIX=/usr"
+
+          - name: "ubuntu-devel-arm64"
+            runs-on: ubuntu-24.04-arm
+            container: ubuntu:devel
+            like: "debian"
+            timeout: 20
+            config-args: "-G Ninja -DCMAKE_INSTALL_PREFIX=/usr"
+    steps:
+      # Make sure the container has git before we do anything else
+      - name: Install Git on Container
+        if: ${{ matrix.target.container }}
+        shell: bash
+        run: |
+          if [ "${{matrix.target.like}}" == "debian" ]; then
+            apt update -qqq > /dev/null && apt install -qqq git devscripts > /dev/null
+          elif [ "${{matrix.target.like}}" == "fedora" ]; then
+            dnf install -y git
+          elif [ "${{matrix.target.like}}" == "suse" ]; then
+            zypper refresh
+            zypper install -y --force-resolution git
+          elif [ "${{matrix.target.like}}" == "arch" ]; then
+            pacman -Syu --noconfirm git
+          else
+            echo "Unknown: ${{matrix.target.like}}"
+          fi
+      # Fancy checkout gets all the tags
+      # it also makes sure we can use git --describe correctly
+      - name: Fancy Checkout
+        uses: sithlord48/fancy-checkout@8db15be361005e6d51b0a3b51b39bebd4cde170c # v2.0.0
+
+      # This effectively runs `vcvarsall.bat`, etc. It's not actually installing
+      # VC++ as that's already pre-installed on the Windows runner.
+      - name: Setup VC++ environment
+        if: ${{ runner.os == 'Windows' }}
+        uses: TheMrMilchmann/setup-msvc-dev@368ef7d1ee4d1171b31d4a7f67f4d954f903f5a9 # v4.1.0
+        with:
+          arch: ${{matrix.target.arch}}
+          spectre: true
+
+      - name: Install dependencies
+        id: get-deps
+        uses: ./.github/actions/install-dependencies
+        with:
+          qt-version: ${{matrix.target.qt-version}}
+          vcpkg-triplet: ${{matrix.target.vcpkg-triplet}}
+          like: ${{ matrix.target.like }}
+
+      - name: Get version
+        uses: ./.github/actions/get-version
+
+      - name: Configure
+        env:
+          APPLE_CODESIGN_DEV: ${{ env.APPLE_SIGNING == 'true' && secrets.APPLE_CODESIGN_DEV || '' }}
+        run: ${{env.CMAKE_CONFIGURE}} ${{ matrix.target.config-args }} ${{ steps.get-deps.outputs.vcpkg-cmake-config }} -DPACKAGE_VERSION_LABEL="${{env.DESKFLOW_PACKAGE_VERSION}}"
+
+      - name: Import code-signing certificate
+        if: runner.os == 'macOS' && env.APPLE_SIGNING == 'true'
+        uses: ./.github/actions/codesign-keychain
+        with:
+          action: import
+          apple-codesign-p12: ${{ secrets.APPLE_CODESIGN_P12 }}
+          apple-codesign-p12-pwd: ${{ secrets.APPLE_CODESIGN_P12_PWD }}
+
+      - name: Build
+        shell: bash
+        run: |
+          if [[ "${{matrix.target.like}}" != "arch" ]]; then
+            if [ "$RUNNER_OS" != "macOS" ]; then
+              cmake --build build --config Release -j8 --target package
+            else
+              cmake --build build --config Release -j8
+              packaged=false
+              for i in $(seq 1 5); do
+                if cmake --build build --config Release -j8 --target package; then
+                  echo "Package successful"
+                  packaged=true
+                  break
+                else
+                  echo "Package attempt $i failed"
+                  sleep 1
+                fi
+              done
+              if [ "$packaged" != true ]; then
+                echo "Packaging failed after $i attempts" >&2
+                exit 1
+              fi
+            fi
+          else
+            cmake --build build --config Release -j8
+            useradd -m build
+            sudo chown -R build build
+            cd build
+            sudo -u build makepkg -s
+            export OSNAME=$(cat /etc/os-release | grep ^ID= | sed 's/ID=//g')
+            export ARCH=$(uname -m)
+            mv *.pkg.tar.zst deskflow-${{env.DESKFLOW_PACKAGE_VERSION}}-${OSNAME}-${ARCH}.pkg.tar.zst
+            cd ..
+          fi
+
+      - name: Notarize (macOS)
+        if: runner.os == 'macOS' && env.APPLE_SIGNING == 'true'
+        shell: bash
+        env:
+          APPLE_NOTARIZE_ID: ${{ secrets.APPLE_NOTARIZE_ID }}
+          APPLE_NOTARIZE_PWD: ${{ secrets.APPLE_NOTARIZE_PWD }}
+          APPLE_CODESIGN_DEV: ${{ secrets.APPLE_CODESIGN_DEV }}
+        run: |
+          [[ "$APPLE_CODESIGN_DEV" =~ ^Developer\ ID\ Application:\ .+\ \(([A-Z0-9]+)\)$ ]]
+          APPLE_NOTARIZE_TEAM="${BASH_REMATCH[1]}"
+          xcrun codesign -s "${APPLE_CODESIGN_DEV}" build/deskflow[-_]*.dmg
+          submission_log="${RUNNER_TEMP}/notarize.log"
+          xcrun notarytool submit --apple-id "${APPLE_NOTARIZE_ID}" --password "${APPLE_NOTARIZE_PWD}" --team-id "${APPLE_NOTARIZE_TEAM}" --wait build/deskflow[-_]*.dmg | tee "${submission_log}"
+          submission_id=$(grep 'id:' "${submission_log}" | tail -1 | awk '{print $2}')
+          submission_status=$(grep 'status:' "${submission_log}" | tail -1 | awk '{print $2}')
+          if [ "$submission_status" != "Accepted" ]; then
+            xcrun notarytool log --apple-id "${APPLE_NOTARIZE_ID}" --password "${APPLE_NOTARIZE_PWD}" --team-id "${APPLE_NOTARIZE_TEAM}" "$submission_id"
+            echo "Notarization failed with status: $submission_status" >&2
+            exit 1
+          fi
+          xcrun stapler staple build/deskflow[-_]*.dmg
+
+      - name: Clean up keychain
+        if: always() && runner.os == 'macOS' && env.APPLE_SIGNING == 'true'
+        uses: ./.github/actions/codesign-keychain
+        with:
+          action: cleanup
+
+      - name: Check for unexpected repo changes
+        shell: bash
+        run: |
+          if [[ `git status --porcelain` ]]; then
+            echo "Unexpected files changed in the repo, Often caused by forgetting to commit the updated translation files"
+            git status --porcelain=v1
+            exit 1
+          fi
+
+      # SecureSocketTests alone takes ~10 s; leave room for slow and emulated runners
+      - name: Tests
+        uses: ./.github/actions/run-tests
+        timeout-minutes: 15
+        with:
+          job: ${{ matrix.target.name }}
+
+      - name: Test package
+        uses: ./.github/actions/test-package
+        with:
+          like: ${{ matrix.target.like }}
+
+      - name: Upload Development Documentation
+        if: matrix.target.like == 'arch' && github.ref == 'refs/heads/master'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: dev-docs
+          path: build/docs/dev/html
+
+      - name: Upload
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: package-${{ env.PACKAGE_PREFIX }}-${{ matrix.target.name }}
+          path: ${{github.workspace}}/build/deskflow[-_]*.*
+
+  # Separate job so only the gh-pages push gets a write token, not every build.
+  dev-docs:
+    needs: main-build
+    if: always() && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download Development Documentation
+        id: download
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        continue-on-error: true
+        with:
+          name: dev-docs
+          path: dev-docs
+
+      - name: Update Development Documentation
+        if: steps.download.outcome == 'success'
+        uses: peaceiris/actions-gh-pages@84c30a85c19949d7eee79c4ff27748b70285e453 # v4.1.0
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: dev-docs
+          force_orphan: true
+
+  # Technically, "unix" is a misnomer, but we use it here to mean "Unix-like BSD-derived".
+  unix:
+    needs: lint-clang
+    name: unix-${{ matrix.distro.name }}
+    runs-on: ${{ vars.CI_UNIX_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 20
+
+    strategy:
+      fail-fast: false
+
+      matrix:
+        distro:
+          - name: freebsd
+
+    steps:
+      # Fancy checkout gets all the tags
+      # it also makes sure we can use git --describe correctly
+      - name: Fancy Checkout
+        uses: sithlord48/fancy-checkout@8db15be361005e6d51b0a3b51b39bebd4cde170c # v2.0.0
+      - name: Build on FreeBSD
+        if: ${{ matrix.distro.name == 'freebsd' }}
+        uses: vmactions/freebsd-vm@a2f9a41fa97f6848b8c3b791087dfcdaa5b473ff # v1.5.8
+        with:
+          usesh: true
+
+          # Workaround for unreliable pkg: Pin to a stable release.
+          # vmactions/freebsd-vm@v1 gets latest FreeBSD, which sometimes has a broken ports catalog.
+          release: "14.4"
+
+          run: |
+            pkg install -y cmake ninja gmake gcc12 openssl libXrandr libXinerama \
+            libX11 libXtst libxkbfile qt6-base qt6-tools libxkbcommon pkgconf libei libportal
+            ${{env.CMAKE_CONFIGURE}} -G Ninja
+            cmake --build build -j16
+            QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
+  flatpak:
+    needs: [lint-clang, images]
+    name: flatpak-${{matrix.flatpak.arch}}
+    runs-on: ${{matrix.flatpak.runs-on}}
+    timeout-minutes: 60
+    container:
+      image: ${{ fromJSON(needs.images.outputs.refs)['ghcr.io/flathub-infra/flatpak-github-actions:kde-6.10'] }}
+      options: --privileged
+    strategy:
+      fail-fast: false
+      matrix:
+        flatpak:
+          - runs-on: ubuntu-latest
+            arch: x86_64
+          - runs-on: ubuntu-24.04-arm
+            arch: aarch64
+    steps:
+      - name: Check out repository
+        uses: sithlord48/fancy-checkout@8db15be361005e6d51b0a3b51b39bebd4cde170c # v2.0.0
+
+      - run: git config --global protocol.file.allow always
+
+      - name: Get version
+        uses: ./.github/actions/get-version
+
+      - name: Lint appsteam
+        run: flatpak-builder-lint appstream deploy/linux/org.deskflow.deskflow.metainfo.xml
+
+      - name: Lint manifest
+        run: flatpak-builder-lint manifest deploy/linux/flatpak/org.deskflow.deskflow.yml
+
+      - name: Build
+        uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3 # v6.8
+        with:
+          bundle: deskflow-${{env.DESKFLOW_PACKAGE_VERSION}}-linux-${{matrix.flatpak.arch}}.flatpak
+          manifest-path: deploy/linux/flatpak/org.deskflow.deskflow.yml
+          cache-key: flatpak-builder-${{matrix.flatpak.arch}}-2.0
+          arch: ${{matrix.flatpak.arch}}
+          upload-artifact: false
+
+      - name: Validate build
+        run: flatpak-builder-lint --exceptions --user-exceptions deploy/linux/flatpak/ci-build-lint-exceptions.json repo repo
+
+      - name: Upload
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: package-${{ env.PACKAGE_PREFIX }}-flatpak-${{matrix.flatpak.arch}}
+          path: ${{github.workspace}}/deskflow[-_]*.flatpak
+
+  release:
+    needs: ci-passed
+    if: (github.ref == 'refs/heads/master') || (contains(github.ref, '/tags/v'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Fancy Checkout
+        uses: sithlord48/fancy-checkout@8db15be361005e6d51b0a3b51b39bebd4cde170c # v2.0.0
+
+      - name: Get version
+        uses: ./.github/actions/get-version
+
+      - name: Download artifacts
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+
+      - name: Generate package checksums
+        id: generate_notes
+        shell: bash
+        run: |
+          mv $GITHUB_WORKSPACE/package-*/deskflow-* .
+          rm -rf $GITHUB_WORKSPACE/package-*
+          echo "Build: ${{env.DESKFLOW_VERSION }}" > sums.txt
+          sha256sum deskflow-* >> sums.txt
+          export changes=$(git log --abbrev=8 --abbrev-commit --pretty=format:" - %s(%h) by %an" continuous..HEAD)
+          echo -e "## Latest Changes:\n$changes" > changelog.txt
+
+      - name: Update continuous tag
+        if: github.repository == 'deskflow/deskflow' && (github.ref == 'refs/heads/master') && !(contains(github.ref, '/tags/v'))
+        run: gh release delete continuous --cleanup-tag
+        env:
+          GITHUB_TOKEN: ${{secrets.GITHUB_TOKEN}}
+
+      - name: Deploy continuous
+        if: github.repository == 'deskflow/deskflow' && (github.ref == 'refs/heads/master') && !(contains(github.ref, '/tags/v'))
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        with:
+          token: "${{ secrets.GITHUB_TOKEN }}"
+          tag_name: "continuous"
+          name: "Continuous v${{env.DESKFLOW_VERSION}}"
+          prerelease: true
+          append_body: false
+          generate_release_notes: false
+          body_path: changelog.txt
+          files: |
+            deskflow-*
+            sums.txt
+
+      - name: Deploy release
+        if: contains(github.ref, '/tags/v')
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        with:
+          token: "${{ secrets.GITHUB_TOKEN }}"
+          generate_release_notes: true
+          make_latest: true
+          prerelease: false
+          files: |
+            deskflow-*
+            sums.txt
+
+      - name: Update Homebrewtap
+        if: github.repository == 'deskflow/deskflow'
+        shell: bash
+        run: |
+          curl -L -X POST \
+          -H "Accept: application/vnd.github+json" \
+          -H "Authorization: Bearer ${{ secrets.DF_TAP_TOKEN }}" \
+          -H "X-GitHub-Api-Version: 2022-11-28" \
+          https://api.github.com/repos/deskflow/homebrew-tap/dispatches \
+          -d '{"event_type":"update_tap"}'

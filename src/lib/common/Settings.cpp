@@ -19,7 +19,6 @@
 #include <QRect>
 #include <QRegularExpression>
 #include <QStandardPaths>
-#include <QUuid>
 
 namespace {
 // The core thread and glib callback threads use Settings alongside the Qt main thread; a QSettings instance is
@@ -207,19 +206,6 @@ QString Settings::cleanComputerName(const QString &name)
   return cleanName;
 }
 
-QString Settings::cleanDisplayName(const QString &name)
-{
-  static const auto controls = QRegularExpression(QStringLiteral("\\p{Cc}"));
-  auto cleanName = QString(name).replace(controls, QStringLiteral(" ")).simplified();
-  if (cleanName.length() > MaxDisplayNameLength) {
-    cleanName.truncate(MaxDisplayNameLength);
-    if (cleanName.back().isHighSurrogate())
-      cleanName.chop(1);
-    cleanName = cleanName.trimmed();
-  }
-  return cleanName;
-}
-
 void Settings::checkIfSettingsWritableChange()
 {
   if (!instance()->m_settingsWatcher->files().contains(Settings::settingsFile()))
@@ -269,9 +255,6 @@ QVariant Settings::defaultValue(const QString &key)
 
   if (key == Core::Port)
     return 24800;
-
-  if (key == Core::DisplayName)
-    return value(Core::ComputerName);
 
   if (key == Core::ProcessMode) {
 #ifdef Q_OS_WIN
@@ -408,14 +391,12 @@ void Settings::setValue(const QString &key, const QVariant &value)
 
   if (!value.isValid())
     settings->remove(key);
-  else if (key == Settings::Core::ComputerName)
-    settings->setValue(key, cleanComputerName(value.toString()));
-  else if (key != Settings::Core::DisplayName)
-    settings->setValue(key, value);
-  else if (const auto name = cleanDisplayName(value.toString()); !name.isEmpty())
-    settings->setValue(key, name);
-  else
-    settings->remove(key); // falls back to the computer name
+  else {
+    if (key == Settings::Core::ComputerName)
+      settings->setValue(key, cleanComputerName(value.toString()));
+    else
+      settings->setValue(key, value);
+  }
 
   settings->sync();
   locker.unlock();
@@ -481,21 +462,4 @@ QStringList Settings::knownScreens()
     }
   }
   return screens;
-}
-
-QString Settings::displayName()
-{
-  if (const auto name = cleanDisplayName(value(Core::DisplayName).toString()); !name.isEmpty())
-    return name;
-  return cleanDisplayName(value(Core::ComputerName).toString());
-}
-
-QString Settings::hostId()
-{
-  QMutexLocker locker(&settingsMutex());
-  auto id = QUuid::fromString(value(Lan::HostId).toString());
-  if (id.isNull())
-    id = QUuid::createUuid();
-  setValue(Lan::HostId, id.toString(QUuid::WithoutBraces));
-  return id.toString(QUuid::WithoutBraces);
 }

@@ -41,7 +41,7 @@
 
 	<!-- Local Lan Entitlements -->
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>UniCtrl uses the local network to find computers that are hosting, to join them, and to share the keyboard and mouse between them.</string>
+	<string>This app uses local network permissions for communication between a Deskflow server and clients.</string>
 	<key>com.apple.security.networking.local</key>
 	<true/>
 

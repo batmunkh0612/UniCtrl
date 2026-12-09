@@ -3,7 +3,7 @@
 # SPDX-FileCopyrightText: (C) 2009 - 2012 Nick Bolton
 # SPDX-License-Identifier: MIT
 
-set(target unictrl-core)
+set(target ${CMAKE_PROJECT_NAME}-core)
 
 add_executable(${target}
   "${target}.cpp"

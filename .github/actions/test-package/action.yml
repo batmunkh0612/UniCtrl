@@ -20,12 +20,12 @@ runs:
           # runner can't grant without editing the TCC database behind SIP.
           dmg=$(ls build/deskflow-*.dmg | head -1)
           echo "Y" | hdiutil attach "$dmg" -nobrowse -mountpoint /tmp/deskflow-dmg
-          /tmp/deskflow-dmg/Deskflow.app/Contents/MacOS/unictrl-core --version
+          /tmp/deskflow-dmg/Deskflow.app/Contents/MacOS/deskflow-core --version
           hdiutil detach /tmp/deskflow-dmg
 
         elif [ "$RUNNER_OS" == "Windows" ]; then
           7z x build/deskflow-*-portable.zip -otmp/deskflow-pkg
-          exe=$(find tmp/deskflow-pkg -name "unictrl-core.exe" -type f | head -1)
+          exe=$(find tmp/deskflow-pkg -name "deskflow-core.exe" -type f | head -1)
           exe_dir=$(dirname "$exe")
           pkg_root=$(dirname "$exe_dir")
           export PATH="$exe_dir:$pkg_root:$pkg_root/lib:$PATH"
@@ -46,8 +46,8 @@ runs:
             echo "Unknown like: ${{inputs.like}}"
             exit 1
           fi
-          QT_QPA_PLATFORM=minimal unictrl-core --version
-          timeout 120 bash "${{ github.action_path }}/e2e-linux.sh" unictrl-core
+          QT_QPA_PLATFORM=minimal deskflow-core --version
+          timeout 120 bash "${{ github.action_path }}/e2e-linux.sh" deskflow-core
 
         else
           echo "Unknown OS: $RUNNER_OS"
