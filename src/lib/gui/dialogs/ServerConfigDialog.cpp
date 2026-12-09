@@ -248,7 +248,7 @@ void ServerConfigDialog::toggleClipboard(bool enabled)
 
 void ServerConfigDialog::setClipboardLimit(int limit)
 {
-  if (m_clipboardSize == static_cast<uint>(limit))
+  if (m_clipboardSize == limit)
     return;
 
   m_clipboardSize = limit;
@@ -372,7 +372,7 @@ bool ServerConfigDialog::browseConfigFile()
   const auto deskflowConfigFilter = tr("%1 Configurations (*.conf);;All files (*.*)");
 
   QString fileName =
-      QFileDialog::getOpenFileName(this, tr("Browse for a config file"), "", deskflowConfigFilter.arg(kDisplayName));
+      QFileDialog::getOpenFileName(this, tr("Browse for a config file"), "", deskflowConfigFilter.arg(kAppName));
 
   if (!fileName.isEmpty()) {
     ui->lineConfigFile->setText(fileName);

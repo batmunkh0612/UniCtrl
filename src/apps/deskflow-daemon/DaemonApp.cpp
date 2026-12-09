@@ -28,8 +28,8 @@
 #endif
 
 #include <QCoreApplication>
-#include <QDir>
 #include <QFileInfo>
+#include <QSettings>
 
 using namespace deskflow::core;
 
@@ -47,47 +47,54 @@ void DaemonApp::saveLogLevel(const QString &logLevel) const
   Settings::setValue(Settings::Daemon::LogLevel, logLevel);
 }
 
-void DaemonApp::setConfig(const ipc::DaemonConfig &config)
+void DaemonApp::setConfigFile(const QString &configFile)
 {
-  LOG_DEBUG(
-      "config file updated: %s (from admin: %s)", config.file.toUtf8().constData(), config.fromAdmin ? "yes" : "no"
-  );
-  m_config = config;
-  Settings::setValue(Settings::Daemon::ConfigFile, config.file);
-  Settings::setValue(Settings::Daemon::ConfigFromAdmin, config.fromAdmin);
+  LOG_DEBUG("config file updated: %s", configFile.toUtf8().constData());
+  m_configFile = configFile;
+  Settings::setValue(Settings::Daemon::ConfigFile, configFile);
 }
 
-void DaemonApp::startProcess(const ipc::IpcCaller &caller) const
-{
-  applyWatchdogCommand(caller);
-}
-
-void DaemonApp::applyWatchdogCommand(const std::optional<ipc::IpcCaller> &starter) const
+void DaemonApp::applyWatchdogCommand() const
 {
 #if defined(Q_OS_WIN)
-  if (m_config.file.isEmpty()) {
+  if (m_configFile.isEmpty()) {
     LOG_ERR("cannot apply watchdog command: no config file set");
     return;
   }
 
-  const auto corePath = QStringLiteral("%1/%2").arg(QCoreApplication::applicationDirPath(), kCoreBinName);
-  const auto plan = ipc::policy::planCoreStart(m_config, starter, corePath, m_untrustedDir);
-  if (!plan.error.isEmpty()) {
-    LOG_ERR("cannot apply watchdog command: %s", plan.error.toUtf8().constData());
+  // QFileInfo::exists on a UNC path triggers SMB auth from this SYSTEM-context
+  // process, leaking the machine NTLM hash to whoever controls the remote host.
+  // Any local user can reach this via the IPC pipe, so reject remote paths up front.
+  if (m_configFile.startsWith(QStringLiteral("\\\\")) || m_configFile.startsWith(QStringLiteral("//"))) {
+    LOG_ERR("cannot apply watchdog command: remote config file paths are not allowed: %s", qPrintable(m_configFile));
     return;
   }
 
-  if (!plan.elevationRefused.isEmpty()) {
-    LOG_WARN("not elevating core: %s", plan.elevationRefused.toUtf8().constData());
-    if (starter.has_value() && m_ipcServer != nullptr) {
-      m_ipcServer->replyToStarter(QStringLiteral("elevationRefused"), plan.elevationRefused);
-    }
+  if (!QFileInfo::exists(m_configFile)) {
+    LOG_ERR("cannot apply watchdog command: config file does not exist: %s", qPrintable(m_configFile));
+    return;
   }
 
-  LOG_DEBUG("applying watchdog command (elevate: %s)", plan.elevate ? "yes" : "no");
-  m_pWatchdog->setProcessConfig(plan.command, plan.elevate, m_config.ownerSid.toStdWString());
+  QSettings config(m_configFile, QSettings::IniFormat);
+  const auto coreMode = config.value(Settings::Core::CoreMode).toInt();
+  const auto elevate = config.value(Settings::Daemon::Elevate, !Settings::isPortableMode()).toBool();
+
+  QString modeArg;
+  if (coreMode == Settings::CoreMode::Server) {
+    modeArg = QStringLiteral("server");
+  } else if (coreMode == Settings::CoreMode::Client) {
+    modeArg = QStringLiteral("client");
+  } else {
+    LOG_ERR("cannot apply watchdog command: invalid core mode in config: %d", coreMode);
+    return;
+  }
+
+  const auto corePath = QStringLiteral("%1/%2").arg(QCoreApplication::applicationDirPath(), kCoreBinName);
+  const auto command = QStringLiteral("\"%1\" %2 --settings \"%3\"").arg(corePath, modeArg, m_configFile).toStdString();
+
+  LOG_DEBUG("applying watchdog command (elevate: %s)", elevate ? "yes" : "no");
+  m_pWatchdog->setProcessConfig(command, elevate);
 #else
-  Q_UNUSED(starter)
   LOG_ERR("applying watchdog command not implemented on this platform");
 #endif
 }
@@ -97,12 +104,11 @@ void DaemonApp::clearWatchdogCommand()
   LOG_DEBUG("clearing watchdog command");
 
   // Clear the persisted config path so the daemon does not auto-start the core on next boot.
-  m_config = {};
+  m_configFile.clear();
   Settings::setValue(Settings::Daemon::ConfigFile);
-  Settings::setValue(Settings::Daemon::ConfigFromAdmin);
 
 #if defined(Q_OS_WIN)
-  m_pWatchdog->setProcessConfig({}, false);
+  m_pWatchdog->setProcessConfig("", false);
 #else
   LOG_ERR("clearing watchdog command not implemented on this platform");
 #endif
@@ -111,23 +117,21 @@ void DaemonApp::clearWatchdogCommand()
 void DaemonApp::clearSettings()
 {
   LOG_INFO("clearing daemon settings");
-  m_config = {};
+  m_configFile.clear();
   Settings::setValue(Settings::Daemon::ConfigFile);
-  Settings::setValue(Settings::Daemon::ConfigFromAdmin);
   Settings::setValue(Settings::Daemon::LogFile);
   Settings::setValue(Settings::Daemon::LogLevel);
 }
 
-void DaemonApp::connectIpcServer(ipc::DaemonIpcServer *ipcServer)
+void DaemonApp::connectIpcServer(const ipc::DaemonIpcServer *ipcServer) const
 {
-  m_ipcServer = ipcServer;
-
   // Use direct connection as this object is on it's own thread,
   // and so is on a different event loop to the main Qt loop.
   connect(ipcServer, &ipc::DaemonIpcServer::logLevelChanged, this, &DaemonApp::saveLogLevel, Qt::DirectConnection);
-  connect(ipcServer, &ipc::DaemonIpcServer::configChanged, this, &DaemonApp::setConfig, Qt::DirectConnection);
+  connect(ipcServer, &ipc::DaemonIpcServer::configFileChanged, this, &DaemonApp::setConfigFile, Qt::DirectConnection);
   connect(
-      ipcServer, &ipc::DaemonIpcServer::startProcessRequested, this, &DaemonApp::startProcess, Qt::DirectConnection
+      ipcServer, &ipc::DaemonIpcServer::startProcessRequested, this, &DaemonApp::applyWatchdogCommand,
+      Qt::DirectConnection
   );
   connect(
       ipcServer, &ipc::DaemonIpcServer::stopProcessRequested, this, &DaemonApp::clearWatchdogCommand,
@@ -164,13 +168,11 @@ void DaemonApp::run(QThread &daemonThread)
 #if defined(Q_OS_WIN)
   m_pWatchdog = std::make_unique<MSWindowsWatchdog>(m_foreground, *m_pFileLogOutputter);
 
-  if (const auto config = ipc::policy::bootConfig(
-          Settings::value(Settings::Daemon::ConfigFile).toString(),
-          Settings::value(Settings::Daemon::ConfigFromAdmin).toBool()
-      )) {
-    LOG_DEBUG("using last known config file: %s", config->file.toUtf8().constData());
-    m_config = *config;
-    applyWatchdogCommand(std::nullopt);
+  if (const auto persistedConfig = Settings::value(Settings::Daemon::ConfigFile).toString();
+      !persistedConfig.isEmpty()) {
+    LOG_DEBUG("using last known config file: %s", persistedConfig.toUtf8().constData());
+    m_configFile = persistedConfig;
+    applyWatchdogCommand();
   }
 #endif
 
@@ -234,16 +236,9 @@ int DaemonApp::mainLoop()
   return s_exitSuccess;
 }
 
-void DaemonApp::setSystemDirTrusted(bool trusted)
+QString DaemonApp::logFilename()
 {
-  m_untrustedDir = trusted ? QString() : Settings::SystemDir;
-}
-
-QString DaemonApp::logFilename() const
-{
-  return ipc::policy::daemonLogFile(
-      Settings::value(Settings::Daemon::LogFile).toString(), m_untrustedDir, Settings::UserDir
-  );
+  return Settings::value(Settings::Daemon::LogFile).toString();
 }
 
 void DaemonApp::setForeground()
@@ -262,9 +257,7 @@ void DaemonApp::initLogging()
   }
 #endif
 
-  const auto logFile = logFilename();
-  QDir().mkpath(QFileInfo(logFile).absolutePath());
-  m_pFileLogOutputter = new FileLogOutputter(logFile); // NOSONAR - Adopted by `Log`
+  m_pFileLogOutputter = new FileLogOutputter(qPrintable(logFilename())); // NOSONAR - Adopted by `Log`
   CLOG->insert(m_pFileLogOutputter);
 }
 

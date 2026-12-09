@@ -190,7 +190,7 @@ void ClipboardChunk::send(deskflow::IStream *stream, void *data)
     break;
 
   case ChunkType::DataChunk:
-    LOG_VERBOSE("sending clipboard chunk data: size=%zu", dataChunk.size());
+    LOG_VERBOSE("sending clipboard chunk data: size=%i", dataChunk.size());
     break;
 
   case ChunkType::DataEnd:
@@ -201,5 +201,5 @@ void ClipboardChunk::send(deskflow::IStream *stream, void *data)
     break;
   }
 
-  ProtocolUtil::writef(stream, kMsgDClipboard, id, sequence, mark, dataChunk);
+  ProtocolUtil::writef(stream, kMsgDClipboard, id, sequence, mark, &dataChunk);
 }

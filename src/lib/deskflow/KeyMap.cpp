@@ -87,9 +87,9 @@ void KeyMap::addKeyEntry(const KeyItem &item)
 
   // add item list
   entries.push_back(items);
-  LOG_VERBOSE(
-      "add key: %04x %d %03x %04x (%04x %04x %04x)%s", newItem.m_id, newItem.m_group, newItem.m_button,
-      newItem.m_client, newItem.m_required, newItem.m_sensitive, newItem.m_generates, newItem.m_dead ? " dead" : ""
+  LOG(
+      (CLOG_VERBOSE "add key: %04x %d %03x %04x (%04x %04x %04x)%s", newItem.m_id, newItem.m_group, newItem.m_button,
+       newItem.m_client, newItem.m_required, newItem.m_sensitive, newItem.m_generates, newItem.m_dead ? " dead" : "")
   );
 }
 
@@ -229,8 +229,9 @@ const KeyMap::KeyItem *KeyMap::mapKey(
     KeyModifierMask desiredMask, bool isAutoRepeat, const std::string &lang
 ) const
 {
-  LOG_VERBOSE(
-      "mapKey %04x (%d) with mask %04x, start state: %04x, group: %d", id, id, desiredMask, currentState, group
+  LOG(
+      (CLOG_VERBOSE "mapKey %04x (%d) with mask %04x, start state: %04x, group: %d", id, id, desiredMask, currentState,
+       group)
   );
 
   // handle group change
@@ -643,7 +644,7 @@ int32_t KeyMap::findBestKey(const KeyEntryList &entryList, KeyModifierMask desir
     const KeyItem &item = entryList[i].back();
     if ((item.m_required & desiredState) == item.m_required &&
         (item.m_required & desiredState) == (item.m_sensitive & desiredState)) {
-      LOG_VERBOSE("best key index %d of %zu (exact)", i + 1, entryList.size());
+      LOG_VERBOSE("best key index %d of %d (exact)", i + 1, entryList.size());
       return i;
     }
   }
@@ -661,7 +662,7 @@ int32_t KeyMap::findBestKey(const KeyEntryList &entryList, KeyModifierMask desir
     }
   }
   if (bestIndex != -1) {
-    LOG_VERBOSE("best key index %d of %zu (%d modifiers)", bestIndex + 1, entryList.size(), bestCount);
+    LOG_VERBOSE("best key index %d of %d (%d modifiers)", bestIndex + 1, entryList.size(), bestCount);
   }
 
   return bestIndex;
@@ -729,9 +730,9 @@ bool KeyMap::keysForKeyItem(
     if (!keysForModifierState(
             keyItem.m_button, group, activeModifiers, currentState, keyItem.m_required, sensitive, 0, keystrokes
         )) {
-      LOG_VERBOSE(
-          "unable to match modifier state (%04x,%04x) for key %d", keyItem.m_required, keyItem.m_sensitive,
-          keyItem.m_button
+      LOG(
+          (CLOG_VERBOSE "unable to match modifier state (%04x,%04x) for key %d", keyItem.m_required,
+           keyItem.m_sensitive, keyItem.m_button)
       );
       return false;
     }
@@ -739,16 +740,17 @@ bool KeyMap::keysForKeyItem(
     // match desiredState as closely as possible.  we must not
     // change any modifiers in keyItem.m_sensitive.  and if the key
     // is a modifier, we don't want to change that modifier.
-    LOG_VERBOSE(
-        "desired state: %04x %04x,%04x,%04x", desiredState, currentState, keyItem.m_required, keyItem.m_sensitive
+    LOG(
+        (CLOG_VERBOSE "desired state: %04x %04x,%04x,%04x", desiredState, currentState, keyItem.m_required,
+         keyItem.m_sensitive)
     );
     if (!keysForModifierState(
             keyItem.m_button, group, activeModifiers, currentState, desiredState, ~(sensitive | keyItem.m_generates),
             s_notRequiredMask, keystrokes
         )) {
-      LOG_VERBOSE(
-          "unable to match desired modifier state (%04x,%04x) for key %d", desiredState, ~keyItem.m_sensitive & 0xffffu,
-          keyItem.m_button
+      LOG(
+          (CLOG_VERBOSE "unable to match desired modifier state (%04x,%04x) for key %d", desiredState,
+           ~keyItem.m_sensitive & 0xffffu, keyItem.m_button)
       );
       return false;
     }
@@ -816,9 +818,9 @@ bool KeyMap::keysForModifierState(
   // to work if the key itself is a modifier (the numlock toggle can
   // interfere) so we don't try to match at all.
   flipMask &= ~notRequiredMask;
-  LOG_VERBOSE(
-      "flip: %04x (%04x vs %04x in %04x - %04x)", flipMask, currentState, requiredState, sensitiveMask & 0xffffu,
-      notRequiredMask & 0xffffu
+  LOG(
+      (CLOG_VERBOSE "flip: %04x (%04x vs %04x in %04x - %04x)", flipMask, currentState, requiredState,
+       sensitiveMask & 0xffffu, notRequiredMask & 0xffffu)
   );
   if (flipMask == 0) {
     return true;
@@ -884,10 +886,10 @@ bool KeyMap::keysForModifierState(
 
     // current state should match required state
     if ((currentState & sensitive) != (keyItem->m_required & sensitive)) {
-      LOG_VERBOSE(
-          "unable to match modifier state for modifier %04x (%04x "
-          "vs %04x in %04x)",
-          mask, currentState, keyItem->m_required, sensitive
+      LOG(
+          (CLOG_VERBOSE "unable to match modifier state for modifier %04x (%04x "
+                        "vs %04x in %04x)",
+           mask, currentState, keyItem->m_required, sensitive)
       );
       return false;
     }
@@ -1089,7 +1091,9 @@ std::string KeyMap::formatKey(KeyID key, KeyModifierMask mask)
   if (key != kKeyNone) {
     if (s_keyToNameMap->contains(key)) {
       x += s_keyToNameMap->find(key)->second;
-    } else if (key >= 33 && key < 127) {
+    }
+    // XXX -- we're assuming ASCII here
+    else if (key >= 33 && key < 127) {
       x += (char)key;
     } else {
       x += deskflow::string::sprintf("\\u%04x", key);
@@ -1110,13 +1114,14 @@ bool KeyMap::parseKey(const std::string &x, KeyID &key)
   key = kKeyNone;
   if (s_nameToKeyMap->contains(x)) {
     key = s_nameToKeyMap->find(x)->second;
-  } else if (x.size() == 1) {
-    // single characters are ASCII only; anything else must use \uXXXX
-    const auto c = static_cast<unsigned char>(x[0]);
-    if (c > 0x7f || !isgraph(c)) {
+  }
+  // XXX -- we're assuming ASCII encoding here
+  else if (x.size() == 1) {
+    if (!isgraph(x[0])) {
+      // unknown key
       return false;
     }
-    key = c;
+    key = (KeyID)x[0];
   } else if (x.size() == 6 && x[0] == '\\' && x[1] == 'u') {
     // escaped unicode (\uXXXX where XXXX is a hex number)
     char *end;

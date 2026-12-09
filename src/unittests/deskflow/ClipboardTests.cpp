@@ -215,22 +215,6 @@ void ClipboardTests::unMarshalTextAndHtml()
   clipboard.close();
 }
 
-void ClipboardTests::unMarshalHighFormatId_ignored()
-{
-  // a format id with the top bit set is negative as an int, which once indexed before the format table
-  Clipboard clipboard;
-  std::string data("\0\0\0\2", 4);
-  data += std::string("\x80\0\0\0\0\0\0\4", 8) + "evil";
-  data += std::string("\0\0\0\0\0\0\0\4", 8) + "kept";
-
-  clipboard.unmarshall(data, 0);
-  clipboard.open(0);
-  QCOMPARE(clipboard.get(IClipboard::Format::Text), "kept");
-  QVERIFY(!clipboard.has(IClipboard::Format::HTML));
-  QVERIFY(!clipboard.has(IClipboard::Format::Bitmap));
-  clipboard.close();
-}
-
 void ClipboardTests::equalClipboards()
 {
   Clipboard clipboard1;

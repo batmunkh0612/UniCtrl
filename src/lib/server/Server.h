@@ -16,13 +16,10 @@
 #include "deskflow/KeyTypes.h"
 #include "deskflow/MouseTypes.h"
 #include "server/Config.h"
-#include "server/SwitchTwoTap.h"
 
 #include <climits>
-#include <functional>
 #include <map>
 #include <set>
-#include <utility>
 #include <vector>
 
 class BaseClientProxy;
@@ -95,16 +92,16 @@ public:
   };
 
   //! Screen connected data
-  class ScreenConnectedInfo : public EventData
+  class ScreenConnectedInfo
   {
   public:
-    explicit ScreenConnectedInfo(std::string screen) : m_screen(std::move(screen))
+    explicit ScreenConnectedInfo(std::string screen) : m_screen(screen)
     {
       // do nothing
     }
 
   public:
-    std::string m_screen;
+    std::string m_screen; // was char[1]
   };
 
   //! Keyboard broadcast data
@@ -189,6 +186,12 @@ public:
   */
   std::string protocolString() const;
 
+  //! Get number of connected clients
+  /*!
+  Returns the number of connected clients, including the server itself.
+  */
+  uint32_t getNumClients() const;
+
   //! Get the list of connected clients
   /*!
   Set the \c list to the names of the currently connected clients.
@@ -220,8 +223,6 @@ private:
 
   // change the active screen
   void switchScreen(BaseClientProxy *, int32_t x, int32_t y, bool forScreenSaver);
-  void warnIfOutsideScreen(const BaseClientProxy *dst, int32_t x, int32_t y) const;
-  void sendClipboardsToActive();
 
   // jump to screen
   void jumpToScreen(BaseClientProxy *);
@@ -264,6 +265,21 @@ private:
 
   // stop switch timers
   void stopSwitch();
+
+  // start two tap switch timer
+  void startSwitchTwoTap();
+
+  // arm the two tap switch timer if \p x, \p y is outside the tap zone
+  void armSwitchTwoTap(int32_t x, int32_t y);
+
+  // stop the two tap switch timer
+  void stopSwitchTwoTap();
+
+  // returns true iff the two tap switch timer is started
+  bool isSwitchTwoTapStarted() const;
+
+  // returns true iff should switch because of two tap
+  bool shouldSwitchTwoTap() const;
 
   // start delay switch timer
   void startSwitchWait(int32_t x, int32_t y);
@@ -313,23 +329,11 @@ private:
   void onScreensaver(bool activated);
   void onKeyDown(KeyID, KeyModifierMask, KeyButton, const std::string &, const char *screens);
   void onKeyUp(KeyID, KeyModifierMask, KeyButton, const char *screens);
-  // sends a key to the active screen, or to the named or broadcast screens
-  void relayKey(const char *screens, const std::function<void(BaseClientProxy *)> &send);
   void onKeyRepeat(KeyID, KeyModifierMask, int32_t, KeyButton, const std::string &);
   void onMouseDown(ButtonID);
   void onMouseUp(ButtonID);
   bool onMouseMovePrimary(int32_t x, int32_t y);
   void onMouseMoveSecondary(int32_t dx, int32_t dy);
-
-  // returns the screen the cursor should switch to after a secondary
-  // move, or nullptr to stay on the active screen
-  BaseClientProxy *findSecondarySwitchTarget();
-
-  // returns true iff the cursor is no longer on the edge of a pending switch
-  bool isAwayFromSwitchEdge(int32_t ax, int32_t ay, int32_t aw, int32_t ah) const;
-
-  // move the cursor to \p x, \p y clamped to the active screen
-  void clampToActiveScreen(int32_t xOld, int32_t yOld, int32_t x, int32_t y);
   void onMouseWheel(int32_t xDelta, int32_t yDelta);
 
   // add client to list and attach event handlers for client
@@ -343,6 +347,10 @@ private:
 
   // close clients not in \p config
   void closeClients(const ServerConfig &config);
+
+  // close all clients whether they've completed the handshake or not,
+  // except the primary client
+  void closeAllClients();
 
   // remove clients from internal state
   void removeActiveClient(BaseClientProxy *);
@@ -384,14 +392,16 @@ private:
   double m_switchWaitDelay = 0.0;
   EventQueueTimer *m_switchWaitTimer = nullptr;
 
-  deskflow::server::SwitchTwoTap m_switchTwoTap;
+  // delay for double-tap screen switching
+  double m_switchTwoTapDelay = 0.0;
 
   // server screen
-  deskflow::Screen *m_screen = nullptr;
+  deskflow::Screen *m_screen;
 
   IEventQueue *m_events = nullptr;
   size_t m_maximumClipboardSize = INT_MAX;
   ClientListener *m_clientListener = nullptr;
+  Stopwatch m_switchTwoTapTimer;
 
   // Name of screen broadcasting the keyboard events
   std::string m_keyboardBroadcastingScreens;
@@ -417,8 +427,8 @@ private:
 
   // current mouse position (in absolute screen coordinates) on
   // whichever screen is active
-  int32_t m_x = 0;
-  int32_t m_y = 0;
+  int32_t m_x;
+  int32_t m_y;
 
   // last mouse deltas.  this is needed to smooth out double tap
   // on win32 which reports bogus mouse motion at the edge of
@@ -429,18 +439,21 @@ private:
   int32_t m_xDelta2 = 0;
   int32_t m_yDelta2 = 0;
 
-  int32_t m_xSaver = 0;
-  int32_t m_ySaver = 0;
+  int32_t m_xSaver;
+  int32_t m_ySaver;
 
   // state for delayed screen switching
-  int32_t m_switchWaitX = 0;
-  int32_t m_switchWaitY = 0;
+  int32_t m_switchWaitX;
+  int32_t m_switchWaitY;
 
   int32_t m_switchTwoTapZone = 3;
 
   // common state for screen switch tests.  all tests are always
   // trying to reach the same screen in the same direction.
   Direction m_switchDir = Direction::NoDirection;
+
+  bool m_switchTwoTapEngaged = false;
+  bool m_switchTwoTapArmed = false;
 
   // relative mouse move option
   bool m_relativeMoves = false;

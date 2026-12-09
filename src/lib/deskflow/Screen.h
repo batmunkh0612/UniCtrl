@@ -13,9 +13,6 @@
 #include "deskflow/MouseTypes.h"
 #include "deskflow/OptionTypes.h"
 
-#include <functional>
-#include <memory>
-#include <set>
 #include <string>
 
 class IClipboard;
@@ -70,15 +67,6 @@ public:
   Called when the user navigates off this screen.
   */
   bool leave();
-
-  //! Set the enter/leave handler
-  /*!
-  \p handler is called after the screen is entered (true) or left (false).
-  */
-  void setEnterLeaveHandler(std::function<void(bool entered)> handler)
-  {
-    m_enterLeaveHandler = std::move(handler);
-  }
 
   //! Update configuration
   /*!
@@ -234,6 +222,12 @@ public:
   //! @name accessors
   //@{
 
+  //! Test if cursor on screen
+  /*!
+  Returns true iff the cursor is on the screen.
+  */
+  bool isOnScreen() const;
+
   //! Get screen lock state
   /*!
   Returns true if there's any reason that the user should not be
@@ -282,7 +276,7 @@ public:
 
   IPlatformScreen *getPlatformScreen()
   {
-    return m_screen.get();
+    return m_screen;
   }
 
 protected:
@@ -298,7 +292,7 @@ protected:
 
 private:
   // our platform dependent screen
-  std::unique_ptr<IPlatformScreen> m_screen;
+  IPlatformScreen *m_screen = nullptr;
 
   // true if screen is being used as a primary screen, false otherwise
   bool m_isPrimary = false;
@@ -312,13 +306,9 @@ private:
   // note toggle keys that toggles on up/down (false) or on
   // transition (true)
   KeyModifierMask m_halfDuplex;
-  std::function<void(bool)> m_enterLeaveHandler;
 
   // true if we're faking input on a primary screen
   bool m_fakeInput = false;
-
-  // buttons faked down on this secondary screen, released on leave
-  std::set<ButtonID> m_pressedButtons;
 
   IEventQueue *m_events = nullptr;
 };

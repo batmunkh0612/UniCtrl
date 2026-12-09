@@ -18,8 +18,6 @@
 
 #include <UserEnv.h>
 
-#include <QString>
-
 #include <string>
 
 namespace deskflow::platform {
@@ -91,6 +89,32 @@ void MSWindowsProcess::setStartupInfo(STARTUPINFO &si)
   si.hStdOutput = m_stdOutput;
   si.hStdError = m_stdError;
   si.dwFlags |= STARTF_USESTDHANDLES;
+}
+
+DWORD MSWindowsProcess::waitForExit()
+{
+  const auto kMaxWaitMilliseconds = 10000;
+
+  LOG_DEBUG("waiting for process to exit, pid: %lu", m_info.dwProcessId);
+  if (WaitForSingleObject(m_info.hProcess, kMaxWaitMilliseconds) != WAIT_OBJECT_0) {
+    LOG_ERR("process did not exit within the expected time");
+    TerminateProcess(m_info.hProcess, 1);
+    throw std::runtime_error(windowsErrorToString(GetLastError()));
+  }
+
+  DWORD exitCode = 0;
+  if (!GetExitCodeProcess(m_info.hProcess, &exitCode)) {
+    LOG_ERR("failed to get exit code, error: %lu", GetLastError());
+    throw std::runtime_error(windowsErrorToString(GetLastError()));
+  }
+
+  if (exitCode != 0) {
+    LOG_WARN("process failed with exit code: %lu", exitCode);
+  } else {
+    LOG_DEBUG("process exited with code: %lu", exitCode);
+  }
+
+  return exitCode;
 }
 
 void MSWindowsProcess::shutdown(int timeout)
@@ -192,9 +216,7 @@ bool MSWindowsProcess::startDetachedAsSessionUser(const std::wstring &command)
   std::wstring mutableCommand = command;
   const DWORD flags = CREATE_UNICODE_ENVIRONMENT | CREATE_NEW_CONSOLE;
 
-  LOG_DEBUG(
-      "starting detached process as session user, command: %s", QString::fromStdWString(command).toUtf8().constData()
-  );
+  LOG_DEBUG("starting detached process as session user, command: %s", command.c_str());
   const BOOL ok = CreateProcessAsUserW(
       userToken, nullptr, mutableCommand.data(), nullptr, nullptr, FALSE, flags, environment, nullptr, &si, &pi
   );
@@ -210,6 +232,71 @@ bool MSWindowsProcess::startDetachedAsSessionUser(const std::wstring &command)
   CloseHandle(pi.hProcess);
   CloseHandle(pi.hThread);
   return true;
+}
+
+void MSWindowsProcess::createPipes()
+{
+  SECURITY_ATTRIBUTES saAttr;
+  saAttr.nLength = sizeof(SECURITY_ATTRIBUTES);
+  saAttr.bInheritHandle = TRUE;
+  saAttr.lpSecurityDescriptor = nullptr;
+
+  if (!CreatePipe(&m_outputPipe, &m_stdOutput, &saAttr, 0)) {
+    LOG_ERR("could not create output pipe");
+    throw std::runtime_error(windowsErrorToString(GetLastError()));
+  }
+
+  if (!CreatePipe(&m_errorPipe, &m_stdError, &saAttr, 0)) {
+    LOG_ERR("could not create error pipe");
+    throw std::runtime_error(windowsErrorToString(GetLastError()));
+  }
+
+  // Set the pipes to non-blocking mode
+  DWORD mode = PIPE_NOWAIT;
+  if (!SetNamedPipeHandleState(m_outputPipe, &mode, nullptr, nullptr)) {
+    throw std::runtime_error(windowsErrorToString(GetLastError()));
+  }
+
+  if (!SetNamedPipeHandleState(m_errorPipe, &mode, nullptr, nullptr)) {
+    throw std::runtime_error(windowsErrorToString(GetLastError()));
+  }
+}
+
+std::wstring MSWindowsProcess::readStdOutput()
+{
+  return readOutput(m_outputPipe);
+}
+
+std::wstring MSWindowsProcess::readStdError()
+{
+  return readOutput(m_errorPipe);
+}
+
+std::wstring MSWindowsProcess::readOutput(HANDLE handle)
+{
+  const auto kOutputBufferSize = 4096;
+  wchar_t buffer[kOutputBufferSize]; // NOSONAR -- Idiomatic Win32
+
+  DWORD bytesRead;
+  DWORD totalBytesAvail;
+  DWORD bytesLeftThisMessage;
+
+  // Check if there is data available in the pipe, which prevents `ReadFile` from freezing execution.
+  if (!PeekNamedPipe(handle, nullptr, 0, nullptr, &totalBytesAvail, &bytesLeftThisMessage)) {
+    LOG_ERR("could not peek into pipe");
+    throw std::runtime_error(windowsErrorToString(GetLastError()));
+  }
+
+  if (totalBytesAvail == 0) {
+    return {};
+  }
+
+  if (!ReadFile(handle, buffer, kOutputBufferSize, &bytesRead, nullptr)) {
+    LOG_ERR("could not read from pipe");
+    throw std::runtime_error(windowsErrorToString(GetLastError()));
+  }
+
+  return std::wstring(buffer, bytesRead);
 }
 
 } // namespace deskflow::platform

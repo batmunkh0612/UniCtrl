@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2024 - 2025 Chris Rizzitello <sithlord48@gmail.com>
 # SPDX-License-Identifier: MIT
 
-set(CORE_BINARY "unictrl-core")
+set(CORE_BINARY "${CMAKE_PROJECT_NAME}-core")
 if(WIN32)
   string(APPEND CORE_BINARY ".exe")
 endif()
@@ -19,10 +19,6 @@ add_library(common STATIC
   Hotkey.h
   I18N.h
   I18N.cpp
-  IpcUtils.cpp
-  IpcUtils.h
-  FileTrust.cpp
-  FileTrust.h
   KeyModifierID.h
   KeyboardModifier.h
   KeySequence.h
@@ -32,8 +28,6 @@ add_library(common STATIC
   PlatformInfo.h
   Settings.h
   Settings.cpp
-  StatusSink.cpp
-  StatusSink.h
   QSettingsProxy.cpp
   QSettingsProxy.h
   UrlConstants.h
@@ -42,11 +36,6 @@ add_library(common STATIC
 )
 
 target_link_libraries(common PUBLIC Qt6::Core)
-
-if(UNIX AND NOT APPLE)
-  target_sources(common PRIVATE XDGPortalRegistry.h)
-  target_link_libraries(common PUBLIC Qt6::DBus)
-endif()
 
 target_include_directories(common
   PUBLIC

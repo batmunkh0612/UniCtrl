@@ -11,5 +11,4 @@ class IKeyStateTests : public QObject
   Q_OBJECT
 private Q_SLOTS:
   void allocDestination();
-  void alloc_inEvent_ownedAsDataObject();
 };

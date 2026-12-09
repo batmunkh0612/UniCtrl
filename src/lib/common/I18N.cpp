@@ -116,12 +116,12 @@ QStringList I18N::detectedLanguages()
   return instance()->m_nameMap.values();
 }
 
-QString I18N::nativeTo639Name(const QString &nativeName)
+QString I18N::nativeTo639Name(QString nativeName)
 {
   return instance()->m_nameMap.key(nativeName);
 }
 
-QString I18N::toNativeName(const QString &shortName)
+QString I18N::toNativeName(QString shortName)
 {
   return instance()->m_nameMap.value(shortName);
 }

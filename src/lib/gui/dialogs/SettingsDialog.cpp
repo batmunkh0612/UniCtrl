@@ -62,8 +62,9 @@ SettingsDialog::SettingsDialog(QWidget *parent, const ServerConfig &serverConfig
   // Populate the list of IP addresses
   const auto validAddresses = NetworkMonitor::validAddresses();
   for (const auto &address : validAddresses) {
-    if (ui->comboInterface->findText(address) == -1) {
-      ui->comboInterface->addItem(address, address);
+    QString ipString = address;
+    if (ui->comboInterface->findText(ipString) == -1) {
+      ui->comboInterface->addItem(ipString, ipString);
     }
   }
 
@@ -189,9 +190,9 @@ void SettingsDialog::setLogToFile(bool logToFile)
 void SettingsDialog::resetAllSettings()
 {
   auto result = QMessageBox::question(
-      this, tr("%1 Clear Settings").arg(kDisplayName),
+      this, tr("%1 Clear Settings").arg(kAppName),
       tr("<p>Are you sure you want to clear all settings and restart %1?</p> <p>This action cannot be undone.</p>")
-          .arg(kDisplayName)
+          .arg(kAppName)
   );
   if (result == QMessageBox::Yes)
     Q_EMIT requestRemoveAllSettings();

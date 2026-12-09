@@ -92,7 +92,7 @@ bool XDGPowerManager::inhibitScreenCall(InhibitScreenServices serviceID, bool st
   }
 
   if (!reply.isValid()) {
-    const QDBusError &qerror = reply.error();
+    QDBusError qerror = reply.error();
     error = qerror.name().toStdString() + " : " + qerror.message().toStdString();
     return false;
   }

@@ -16,7 +16,6 @@
 #include "client/ServerProxy1_8.h"
 #include "common/NetworkProtocol.h"
 #include "common/Settings.h"
-#include "common/StatusSink.h"
 #include "deskflow/Clipboard.h"
 #include "deskflow/DeskflowException.h"
 #include "deskflow/IPlatformScreen.h"
@@ -25,6 +24,7 @@
 #include "deskflow/ProtocolUtil.h"
 #include "deskflow/Screen.h"
 #include "deskflow/StreamChunker.h"
+#include "deskflow/ipc/CoreIpc.h"
 #include "net/IDataSocket.h"
 #include "net/ISocketFactory.h"
 #include "net/SecureSocket.h"
@@ -34,7 +34,6 @@
 
 #include <cstdlib>
 #include <cstring>
-#include <memory>
 
 //
 // Client
@@ -81,7 +80,7 @@ Client::~Client()
   cleanupScreen();
   cleanupConnecting();
   cleanupConnection();
-  m_socketFactory.reset();
+  delete m_socketFactory;
 }
 
 void Client::setServerAddress(const NetworkAddress &address)
@@ -116,18 +115,15 @@ void Client::connect(size_t addressIndex)
           "connecting to '%s': %s:%i", m_serverAddress.getHostname().c_str(),
           ARCH->addrToString(m_serverAddress.getAddress()).c_str(), m_serverAddress.getPort()
       );
-      deskflow::reportConnectionState(deskflow::core::ConnectionState::Connecting);
+      ipcSendConnectionState(deskflow::core::ConnectionState::Connecting);
     }
 
     // create the socket
-    std::unique_ptr<IDataSocket> ownedSocket{
-        m_socketFactory->create(ARCH->getAddrFamily(m_serverAddress.getAddress()), securityLevel)
-    };
-    bindNetworkInterface(ownedSocket.get());
+    IDataSocket *socket = m_socketFactory->create(ARCH->getAddrFamily(m_serverAddress.getAddress()), securityLevel);
+    bindNetworkInterface(socket);
 
     // filter socket messages, including a packetizing filter
-    IDataSocket *socket = ownedSocket.get();
-    m_stream = new PacketStreamFilter(m_events, ownedSocket.release(), true);
+    m_stream = new PacketStreamFilter(m_events, socket, true);
 
     // connect
     LOG_VERBOSE("connecting to server");
@@ -158,14 +154,15 @@ void Client::disconnect(const char *msg)
 void Client::refuseConnection(deskflow::core::ConnectionRefusal reason, const char *msg)
 {
   const auto metaEnum = QMetaEnum::fromType<deskflow::core::ConnectionRefusal>();
-  deskflow::reportStatus("connectionRefused", metaEnum.valueToKey(static_cast<int>(reason)));
+  ipcSendToClient("connectionRefused", metaEnum.valueToKey(static_cast<int>(reason)));
 
   cleanup();
 
   if (msg) {
     auto info = new FailInfo(msg);
     info->m_retry = true;
-    m_events->addEvent(Event(EventTypes::ClientConnectionRefused, getEventTarget(), info));
+    Event event(EventTypes::ClientConnectionRefused, getEventTarget(), info, Event::EventFlags::DontFreeData);
+    m_events->addEvent(std::move(event));
   }
 }
 
@@ -396,7 +393,7 @@ void Client::sendClipboard(ClipboardID id)
   if (m_timeClipboard[id] == 0 || clipboard.getTime() != m_timeClipboard[id]) {
     // marshall the data
     std::string data = clipboard.marshall();
-    if (data.size() > m_maximumClipboardSize * 1024) {
+    if (data.size() >= m_maximumClipboardSize * 1024) {
       LOG_WARN("not sending clipboard data, exceeds limit: %zu KB", m_maximumClipboardSize);
       return;
     }
@@ -421,7 +418,8 @@ void Client::sendConnectionFailedEvent(const char *msg)
 {
   auto *info = new FailInfo(msg);
   info->m_retry = true;
-  m_events->addEvent(Event(EventTypes::ClientConnectionFailed, getEventTarget(), info));
+  Event event(EventTypes::ClientConnectionFailed, getEventTarget(), info, Event::EventFlags::DontFreeData);
+  m_events->addEvent(std::move(event));
 }
 
 void Client::setupConnecting()
@@ -463,11 +461,6 @@ void Client::setupConnection()
   });
   m_events->addHandler(EventTypes::StreamOutputShutdown, m_stream->getEventTarget(), [this](const auto &) {
     handleDisconnected();
-  });
-  // the packet filter stops delivering after a bad length prefix, so waiting would only stall
-  m_events->addHandler(EventTypes::StreamInputFormatError, m_stream->getEventTarget(), [this](const auto &) {
-    LOG_ERR("server sent a malformed packet");
-    disconnect("server sent a malformed packet");
   });
 }
 
@@ -538,7 +531,6 @@ void Client::cleanupConnection()
     m_events->removeHandler(StreamOutputError, m_stream->getEventTarget());
     m_events->removeHandler(StreamInputShutdown, m_stream->getEventTarget());
     m_events->removeHandler(StreamOutputShutdown, m_stream->getEventTarget());
-    m_events->removeHandler(StreamInputFormatError, m_stream->getEventTarget());
     m_events->removeHandler(SocketDisconnected, m_stream->getEventTarget());
     m_events->removeHandler(ClientDisconnectRequested, m_stream->getEventTarget());
     cleanupStream();
@@ -590,13 +582,14 @@ void Client::handleConnected()
 
 void Client::handleConnectionFailed(const Event &event)
 {
-  const auto *info = static_cast<const IDataSocket::ConnectionFailedInfo *>(event.getDataObject());
+  auto *info = static_cast<IDataSocket::ConnectionFailedInfo *>(event.getData());
 
   cleanupTimer();
   cleanupConnecting();
   cleanupStream();
   LOG_VERBOSE("connection failed");
   sendConnectionFailedEvent(info->m_what.c_str());
+  delete info;
 }
 
 void Client::handleConnectTimeout()
@@ -673,16 +666,18 @@ void Client::handleClipboardGrabbed(const Event &event)
 
 void Client::handleHello()
 {
-  int16_t serverMajor = 0;
-  int16_t serverMinor = 0;
+  int16_t serverMajor;
+  int16_t serverMinor;
 
   // as luck would have it, both "Synergy" and "Barrier" are 7 chars,
   // so we eat 7 chars and then test for either protocol name.
   // we cannot re-use `readf` to check for various hello messages,
   // as `readf` eats bytes (advances the stream position reference).
   std::string protocolName;
-  if (!ProtocolUtil::readf(m_stream, kMsgHello, &protocolName, &serverMajor, &serverMinor) ||
-      networkProtocolFromString(QString::fromStdString(protocolName)) == NetworkProtocol::Unknown) {
+  ProtocolUtil::readf(m_stream, kMsgHello, &protocolName, &serverMajor, &serverMinor);
+
+  if (const auto proto = networkProtocolFromString(QString::fromStdString(protocolName));
+      proto == NetworkProtocol::Unknown) {
     LOG_WARN("hello back received with protocol: '%s'", protocolName.c_str());
     sendConnectionFailedEvent("got invalid hello message from server");
     cleanupTimer();
@@ -720,7 +715,10 @@ void Client::handleHello()
 
   LOG_DEBUG("saying hello back with version %s %d.%d", protocolName.c_str(), kProtocolMajorVersion, helloBackMinor);
 
-  ProtocolUtil::writef(m_stream, kMsgHelloBack, protocolName, kProtocolMajorVersion, helloBackMinor, m_name);
+  // dynamically build write format for hello back since `ProtocolUtil::writef`
+  // doesn't support formatting fixed length strings yet.
+  std::string helloBackMessage = protocolName + kMsgHelloBackArgs;
+  ProtocolUtil::writef(m_stream, helloBackMessage.c_str(), kProtocolMajorVersion, helloBackMinor, &m_name);
 
   // now connected but waiting to complete handshake
   cleanupTimer();

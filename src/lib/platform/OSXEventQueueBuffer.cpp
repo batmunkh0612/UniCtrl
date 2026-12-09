@@ -17,6 +17,11 @@
 // OSXEventQueueBuffer
 //
 
+OSXEventQueueBuffer::OSXEventQueueBuffer(IEventQueue *events) : m_eventQueue(events)
+{
+  // Initialization is now managed using modern constructs
+}
+
 void OSXEventQueueBuffer::init()
 {
   // No initialization needed for GCD-based implementation

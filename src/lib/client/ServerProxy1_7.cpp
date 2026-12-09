@@ -32,6 +32,6 @@ ServerProxy::ConnectionResult ServerProxy1_7::parseMessage(const uint8_t *code)
 void ServerProxy1_7::secureInputNotification() const
 {
   std::string app;
-  readMessage(kMsgDSecureInputNotification + 4, &app);
+  ProtocolUtil::readf(getStream(), kMsgDSecureInputNotification + 4, &app);
   LOG_INFO("application \"%s\" is blocking the keyboard", app.c_str());
 }

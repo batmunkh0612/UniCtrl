@@ -8,9 +8,7 @@
 
 #pragma once
 
-#include <functional>
-
-using StartupFunc = std::function<int()>;
+using StartupFunc = int (*)();
 
 namespace deskflow {
 class Screen;
@@ -24,7 +22,7 @@ public:
   virtual ~IApp() = default;
   virtual void setByeFunc(void (*bye)(int)) = 0;
   virtual int start() = 0;
-  virtual int runInner(const StartupFunc &startup) = 0;
+  virtual int runInner(StartupFunc startup) = 0;
   virtual void startNode() = 0;
   virtual void bye(int error) = 0;
   virtual int mainLoop() = 0;

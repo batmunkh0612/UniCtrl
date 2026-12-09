@@ -18,7 +18,7 @@ class ScreenNameValidator : public LineEditValidator
   Q_OBJECT
 public:
   explicit ScreenNameValidator(
-      QLineEdit *lineEdit = nullptr, ValidationError *error = nullptr, const ScreenList *screens = nullptr
+      QLineEdit *lineEdit = nullptr, ValidationError *error = nullptr, const ScreenList *pScreens = nullptr
   );
 };
 

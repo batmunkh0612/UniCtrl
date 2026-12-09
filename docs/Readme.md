@@ -1,13 +1,18 @@
-# UniCtrl
+# Deskflow
 
-UniCtrl shares one keyboard, mouse and clipboard across your computers. It is a fork of
-[Deskflow](https://github.com/deskflow/deskflow) with a Host / Join pairing flow, LAN discovery and a new interface.
+Deskflow is a free and open source keyboard and mouse sharing app. Use the keyboard, mouse, or trackpad of one computer to control nearby computers, and work seamlessly between them.
 
-## Getting help
+[Homepage](https://deskflow.org) [Code](https://github.com/deskflow/deskflo)
 
-- Read [HelpMain.md](HelpMain.md) and [Issues.md](Issues.md).
-- Open an [issue](https://github.com/batmunkh0612/deskflow-plus/issues) on GitHub.
+## Getting help online
+
+ - View the [wiki](https://github.com/deskflow/deskflow/wiki) Online resource
+
+### Chat with us
+ - Main discussion on Matrix: [`#deskflow:matrix.org`](https://matrix.to/#/#deskflow:matrix.org) ([Matrix clients](https://matrix.org/ecosystem/clients/))
+ - Discussion also happens on IRC: `#deskflow` or `#deskflow-dev` on [Libera Chat](https://libera.chat/)
+ - Start a [new discussion](https://github.com/deskflow/deskflow/discussions) on our GitHub project.
 
 ## Reporting security issues
 
-See [Security.md](Security.md).
+Check [Security](Security.md) to find out how to report security issues.

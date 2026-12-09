@@ -8,9 +8,10 @@
 
 #include "arch/unix/XArchUnix.h"
 
-#include <system_error>
+#include <cstring>
 
 std::string errorToString(int error)
 {
-  return std::generic_category().message(error);
+  // FIXME -- not thread safe
+  return std::strerror(error);
 }

@@ -60,18 +60,16 @@ XWindowsClipboard::XWindowsClipboard(Display *display, Window window, ClipboardI
   }
 
   // add converters, most desired first
-  m_converters.push_back(std::make_unique<XWindowsClipboardHTMLConverter>(m_display, "text/html"));
-  m_converters.push_back(std::make_unique<XWindowsClipboardHTMLConverter>(m_display, "application/x-moz-nativehtml"));
-  m_converters.push_back(std::make_unique<XWindowsClipboardBMPConverter>(m_display));
-  m_converters.push_back(std::make_unique<XWindowsClipboardUTF8Converter>(m_display, "text/plain;charset=UTF-8", true));
-  m_converters.push_back(std::make_unique<XWindowsClipboardUTF8Converter>(m_display, "text/plain;charset=utf-8", true));
-  m_converters.push_back(std::make_unique<XWindowsClipboardUTF8Converter>(m_display, "UTF8_STRING"));
-  m_converters.push_back(
-      std::make_unique<XWindowsClipboardUCS2Converter>(m_display, "text/plain;charset=ISO-10646-UCS-2")
-  );
-  m_converters.push_back(std::make_unique<XWindowsClipboardUCS2Converter>(m_display, "text/unicode"));
-  m_converters.push_back(std::make_unique<XWindowsClipboardTextConverter>(m_display, "text/plain"));
-  m_converters.push_back(std::make_unique<XWindowsClipboardTextConverter>(m_display, "STRING"));
+  m_converters.push_back(new XWindowsClipboardHTMLConverter(m_display, "text/html"));
+  m_converters.push_back(new XWindowsClipboardHTMLConverter(m_display, "application/x-moz-nativehtml"));
+  m_converters.push_back(new XWindowsClipboardBMPConverter(m_display));
+  m_converters.push_back(new XWindowsClipboardUTF8Converter(m_display, "text/plain;charset=UTF-8", true));
+  m_converters.push_back(new XWindowsClipboardUTF8Converter(m_display, "text/plain;charset=utf-8", true));
+  m_converters.push_back(new XWindowsClipboardUTF8Converter(m_display, "UTF8_STRING"));
+  m_converters.push_back(new XWindowsClipboardUCS2Converter(m_display, "text/plain;charset=ISO-10646-UCS-2"));
+  m_converters.push_back(new XWindowsClipboardUCS2Converter(m_display, "text/unicode"));
+  m_converters.push_back(new XWindowsClipboardTextConverter(m_display, "text/plain"));
+  m_converters.push_back(new XWindowsClipboardTextConverter(m_display, "STRING"));
 
   // we have no data
   clearCache();
@@ -81,6 +79,7 @@ XWindowsClipboard::~XWindowsClipboard()
 {
   std::scoped_lock lock{m_mutex};
   clearReplies();
+  clearConverters();
 }
 
 void XWindowsClipboard::lost(Time time)
@@ -102,7 +101,7 @@ void XWindowsClipboard::addRequest(Window owner, Window requestor, Atom target, 
   bool success = false;
   if (owner == m_window) {
     LOG_VERBOSE(
-        "request for clipboard %lu, target %s by 0x%08lx (property=%s)", m_selection,
+        "request for clipboard %d, target %s by 0x%08x (property=%s)", m_selection,
         XWindowsUtil::atomToString(m_display, target).c_str(), requestor,
         XWindowsUtil::atomToString(m_display, property).c_str()
     );
@@ -118,14 +117,14 @@ void XWindowsClipboard::addRequest(Window owner, Window requestor, Atom target, 
         success = true;
       }
     } else {
-      LOG_VERBOSE("clipboard not owned at time %lu", time);
+      LOG_VERBOSE("clipboard not owned at time %d", time);
     }
   }
 
   if (!success) {
     // send failure
     LOG_VERBOSE("clipboard request was not added");
-    insertReply(std::make_unique<Reply>(requestor, target, time));
+    insertReply(new Reply(requestor, target, time));
   }
 
   // send notifications that are pending
@@ -169,12 +168,12 @@ bool XWindowsClipboard::addSimpleRequest(Window requestor, Atom target, ::Time t
   if (type != None) {
     // success
     LOG_VERBOSE("clipboard request added");
-    insertReply(std::make_unique<Reply>(requestor, target, time, property, data, type, format));
+    insertReply(new Reply(requestor, target, time, property, data, type, format));
     return true;
   } else {
     // failure
     LOG_VERBOSE("clipboard request not added");
-    insertReply(std::make_unique<Reply>(requestor, target, time));
+    insertReply(new Reply(requestor, target, time));
     return false;
   }
 }
@@ -188,14 +187,14 @@ bool XWindowsClipboard::processRequest(Window requestor, ::Time /*time*/, Atom p
     return false;
   }
   LOG_VERBOSE(
-      "received property %s delete from 0x%08lx", XWindowsUtil::atomToString(m_display, property).c_str(), requestor
+      "received property %s delete from 0x08%x", XWindowsUtil::atomToString(m_display, property).c_str(), requestor
   );
 
   // find the property in the known requests.  it should be the
   // first property but we'll check 'em all if we have to.
   ReplyList &replies = index->second;
   for (auto index2 = replies.begin(); index2 != replies.end(); ++index2) {
-    const Reply *reply = index2->get();
+    const Reply *reply = *index2;
     if (reply->m_replied && reply->m_property == property) {
       // if reply is complete then remove it and start the
       // next one.
@@ -216,6 +215,7 @@ bool XWindowsClipboard::destroyRequest(Window requestor)
   }
 
   // destroy all replies for this window
+  clearReplies(index->second);
   m_replies.erase(index);
 
   // note -- we don't stop watching the window for events because
@@ -273,7 +273,7 @@ void XWindowsClipboard::add(Format format, const std::string &data)
   assert(m_open);
   assert(m_owner);
 
-  LOG_DEBUG("add %zu bytes to clipboard %d format: %d", data.size(), m_id, static_cast<int>(format));
+  LOG_DEBUG("add %d bytes to clipboard %d format: %d", data.size(), m_id, format);
 
   const auto formatID = static_cast<int>(format);
   m_data[formatID] = data;
@@ -361,11 +361,19 @@ std::string XWindowsClipboard::get(Format format) const
   return m_data[static_cast<int>(format)];
 }
 
+void XWindowsClipboard::clearConverters()
+{
+  for (auto index = m_converters.begin(); index != m_converters.end(); ++index) {
+    delete *index;
+  }
+  m_converters.clear();
+}
+
 IXWindowsClipboardConverter *XWindowsClipboard::getConverter(Atom target, bool onlyIfNotAdded) const
 {
   IXWindowsClipboardConverter *converter = nullptr;
   for (auto index = m_converters.begin(); index != m_converters.end(); ++index) {
-    converter = index->get();
+    converter = *index;
     if (converter->getAtom() == target) {
       break;
     }
@@ -464,14 +472,14 @@ void XWindowsClipboard::icccmFillCache()
   }
 
   XWindowsUtil::convertAtomProperty(data);
-  auto targets = reinterpret_cast<const Atom *>(data.data());
+  auto targets = static_cast<const Atom *>(static_cast<const void *>(data.data()));
   const uint32_t numTargets = data.size() / sizeof(Atom);
   LOG_DEBUG("  available targets: %s", XWindowsUtil::atomsToString(m_display, targets, numTargets).c_str());
 
   // try each converter in order (because they're in order of
   // preference).
   for (ConverterList::const_iterator index = m_converters.begin(); index != m_converters.end(); ++index) {
-    const IXWindowsClipboardConverter *converter = index->get();
+    const IXWindowsClipboardConverter *converter = *index;
     const auto formatID = static_cast<int>(converter->getFormat());
 
     // skip already handled targets
@@ -508,9 +516,10 @@ void XWindowsClipboard::icccmFillCache()
     // add to clipboard and note we've done it
     m_data[formatID] = converter->toIClipboard(targetData);
     m_added[formatID] = true;
-    LOG_DEBUG(
-        "added format %d for target %s (%zu %s)", formatID, XWindowsUtil::atomToString(m_display, target).c_str(),
-        targetData.size(), targetData.size() == 1 ? "byte" : "bytes"
+    LOG(
+        (CLOG_DEBUG "added format %d for target %s (%u %s)", formatID,
+         XWindowsUtil::atomToString(m_display, target).c_str(), targetData.size(),
+         targetData.size() == 1 ? "byte" : "bytes")
     );
   }
 }
@@ -538,7 +547,7 @@ IClipboard::Time XWindowsClipboard::icccmGetTime() const
   Atom actualTarget;
   std::string data;
   if (icccmGetSelection(m_atomTimestamp, &actualTarget, &data) && actualTarget == m_atomInteger) {
-    Time time = *reinterpret_cast<const Time *>(data.data());
+    Time time = *static_cast<const Time *>(static_cast<const void *>(data.data()));
     LOG_VERBOSE("got ICCCM time %d", time);
     return time;
   } else {
@@ -553,7 +562,7 @@ bool XWindowsClipboard::motifLockClipboard() const
   // fail if anybody owns the lock (even us, so this is non-recursive)
   Window lockOwner = XGetSelectionOwner(m_display, m_atomMotifClipLock);
   if (lockOwner != None) {
-    LOG_VERBOSE("motif lock owner 0x%08lx", lockOwner);
+    LOG_VERBOSE("motif lock owner 0x%08x", lockOwner);
     return false;
   }
 
@@ -565,7 +574,7 @@ bool XWindowsClipboard::motifLockClipboard() const
   XSetSelectionOwner(m_display, m_atomMotifClipLock, m_window, time);
   lockOwner = XGetSelectionOwner(m_display, m_atomMotifClipLock);
   if (lockOwner != m_window) {
-    LOG_VERBOSE("motif lock owner 0x%08lx", lockOwner);
+    LOG_VERBOSE("motif lock owner 0x%08x", lockOwner);
     return false;
   }
 
@@ -666,7 +675,7 @@ void XWindowsClipboard::motifFillCache()
 
   // format list is after static item structure elements
   const int32_t numFormats = item.m_numFormats - item.m_numDeletedFormats;
-  auto formats = reinterpret_cast<const int32_t *>(item.m_size + data.data());
+  auto formats = static_cast<const int32_t *>(static_cast<const void *>(item.m_size + data.data()));
 
   // get the available formats
   using MotifFormatMap = std::map<Atom, std::string>;
@@ -702,7 +711,7 @@ void XWindowsClipboard::motifFillCache()
   // try each converter in order (because they're in order of
   // preference).
   for (ConverterList::const_iterator index = m_converters.begin(); index != m_converters.end(); ++index) {
-    const IXWindowsClipboardConverter *converter = index->get();
+    const IXWindowsClipboardConverter *converter = *index;
     const auto formatID = static_cast<int>(converter->getFormat());
 
     // skip already handled targets
@@ -785,7 +794,7 @@ bool XWindowsClipboard::insertMultipleReply(Window requestor, ::Time time, Atom 
 
   // data is a list of atom pairs:  target, property
   XWindowsUtil::convertAtomProperty(data);
-  auto targets = reinterpret_cast<const Atom *>(data.data());
+  auto targets = static_cast<const Atom *>(static_cast<const void *>(data.data()));
   const uint32_t numTargets = data.size() / sizeof(Atom);
 
   // add replies for each target
@@ -806,12 +815,12 @@ bool XWindowsClipboard::insertMultipleReply(Window requestor, ::Time time, Atom 
   }
 
   // add reply for MULTIPLE request
-  insertReply(std::make_unique<Reply>(requestor, m_atomMultiple, time, property, std::string(), None, 32));
+  insertReply(new Reply(requestor, m_atomMultiple, time, property, std::string(), None, 32));
 
   return true;
 }
 
-void XWindowsClipboard::insertReply(std::unique_ptr<Reply> reply)
+void XWindowsClipboard::insertReply(Reply *reply)
 {
   assert(reply != nullptr);
 
@@ -828,9 +837,8 @@ void XWindowsClipboard::insertReply(std::unique_ptr<Reply> reply)
   // find the right reply when handling property notify events we stick
   // to just the requestor.
 
-  const Window requestor = reply->m_requestor;
-  const bool newWindow = !m_replies.contains(requestor);
-  m_replies[requestor].push_back(std::move(reply));
+  const bool newWindow = !m_replies.contains(reply->m_requestor);
+  m_replies[reply->m_requestor].push_back(reply);
 
   // adjust requestor's event mask if we haven't done so already.  we
   // want events in case the window is destroyed or any of its
@@ -843,17 +851,17 @@ void XWindowsClipboard::insertReply(std::unique_ptr<Reply> reply)
 
       // get and save the current event mask
       XWindowAttributes attr;
-      XGetWindowAttributes(m_display, requestor, &attr);
-      m_eventMasks[requestor] = attr.your_event_mask;
+      XGetWindowAttributes(m_display, reply->m_requestor, &attr);
+      m_eventMasks[reply->m_requestor] = attr.your_event_mask;
 
       // add the events we want
-      XSelectInput(m_display, requestor, attr.your_event_mask | StructureNotifyMask | PropertyChangeMask);
+      XSelectInput(m_display, reply->m_requestor, attr.your_event_mask | StructureNotifyMask | PropertyChangeMask);
     }
 
     // if we failed then the window has already been destroyed
     if (error) {
-      m_replies.erase(requestor);
-      m_eventMasks.erase(requestor);
+      m_replies.erase(reply->m_requestor);
+      delete reply;
     }
   }
 }
@@ -880,13 +888,16 @@ void XWindowsClipboard::pushReplies()
 
 void XWindowsClipboard::pushReplies(ReplyMap::iterator &mapIndex, ReplyList &replies, ReplyList::iterator index)
 {
-  while (sendReply(index->get())) {
+  Reply *reply = *index;
+  while (sendReply(reply)) {
     // reply is complete.  discard it and send the next reply,
     // if any.
     index = replies.erase(index);
+    delete reply;
     if (index == replies.end()) {
       break;
     }
+    reply = *index;
   }
 
   // if there are no more replies in the list then remove the list
@@ -908,15 +919,18 @@ bool XWindowsClipboard::sendReply(Reply *reply)
 
   // bail out immediately if reply is done
   if (reply->m_done) {
-    LOG_VERBOSE("clipboard: finished reply to 0x%08lx,%lu,%lu", reply->m_requestor, reply->m_target, reply->m_property);
+    LOG((
+        CLOG_VERBOSE "clipboard: finished reply to 0x%08x,%d,%d", reply->m_requestor, reply->m_target, reply->m_property
+    ));
     return true;
   }
 
   // start in failed state if property is None
   bool failed = (reply->m_property == None);
   if (!failed) {
-    LOG_VERBOSE(
-        "clipboard: setting property on 0x%08lx,%lu,%lu", reply->m_requestor, reply->m_target, reply->m_property
+    LOG(
+        (CLOG_VERBOSE "clipboard: setting property on 0x%08x,%d,%d", reply->m_requestor, reply->m_target,
+         reply->m_property)
     );
 
     // send using INCR if already sending incrementally or if reply
@@ -964,8 +978,9 @@ bool XWindowsClipboard::sendReply(Reply *reply)
   // the final zero-length property.
   // FIXME -- how do you gracefully cancel an incremental transfer?
   if (failed) {
-    LOG_VERBOSE(
-        "clipboard: sending failure to 0x%08lx,%lu,%lu", reply->m_requestor, reply->m_target, reply->m_property
+    LOG(
+        (CLOG_VERBOSE "clipboard: sending failure to 0x%08x,%d,%d", reply->m_requestor, reply->m_target,
+         reply->m_property)
     );
     reply->m_done = true;
     if (reply->m_property != None) {
@@ -994,7 +1009,7 @@ bool XWindowsClipboard::sendReply(Reply *reply)
     return false;
   }
 
-  LOG_VERBOSE("clipboard: sending notify to 0x%08lx,%lu,%lu", reply->m_requestor, reply->m_target, reply->m_property);
+  LOG_VERBOSE("clipboard: sending notify to 0x%08x,%d,%d", reply->m_requestor, reply->m_target, reply->m_property);
   reply->m_replied = true;
 
   // nothing to log
@@ -1014,7 +1029,7 @@ bool XWindowsClipboard::sendReply(Reply *reply)
   XWindowsUtil::ErrorLock lock(m_display);
   int n;
   Atom *props = XListProperties(m_display, reply->m_requestor, &n);
-  LOG_VERBOSE("properties of 0x%08lx:", reply->m_requestor);
+  LOG_VERBOSE("properties of 0x%08x:", reply->m_requestor);
   for (int i = 0; i < n; ++i) {
     Atom target;
     std::string data;
@@ -1028,7 +1043,7 @@ bool XWindowsClipboard::sendReply(Reply *reply)
         std::string tmp;
         tmp.reserve(data.length() * 3);
         std::ranges::for_each(data, [&hex_digits, &tmp](const unsigned char &c) {
-          tmp += hex_digits[c >> 4];
+          tmp += hex_digits[c >> 16];
           tmp += hex_digits[c & 15];
           tmp += ' ';
         });
@@ -1055,8 +1070,19 @@ bool XWindowsClipboard::sendReply(Reply *reply)
 
 void XWindowsClipboard::clearReplies()
 {
+  for (auto index = m_replies.begin(); index != m_replies.end(); ++index) {
+    clearReplies(index->second);
+  }
   m_replies.clear();
   m_eventMasks.clear();
+}
+
+void XWindowsClipboard::clearReplies(ReplyList &replies)
+{
+  for (auto reply : replies) {
+    delete reply;
+  }
+  replies.clear();
 }
 
 void XWindowsClipboard::sendNotify(Window requestor, Atom selection, Atom target, Atom property, Time time)
@@ -1115,7 +1141,7 @@ Atom XWindowsClipboard::getTargetsData(std::string &data, int *format) const
 
   // add targets we can convert to
   for (auto index = m_converters.begin(); index != m_converters.end(); ++index) {
-    const IXWindowsClipboardConverter *converter = index->get();
+    const IXWindowsClipboardConverter *converter = *index;
 
     // skip formats we don't have
     if (m_added[static_cast<int>(converter->getFormat())]) {
@@ -1155,10 +1181,10 @@ bool XWindowsClipboard::CICCCMGetClipboard::readClipboard(
   assert(actualTarget != nullptr);
   assert(data != nullptr);
 
-  LOG_VERBOSE(
-      "request selection=%s, target=%s, window=%lx", XWindowsUtil::atomToString(display, selection).c_str(),
+  LOG((
+      CLOG_VERBOSE "request selection=%s, target=%s, window=%x", XWindowsUtil::atomToString(display, selection).c_str(),
       XWindowsUtil::atomToString(display, target).c_str(), m_requestor
-  );
+  ));
 
   m_atomNone = XInternAtom(display, "NONE", False);
   m_atomIncr = XInternAtom(display, "INCR", False);
@@ -1337,7 +1363,7 @@ bool XWindowsClipboard::CICCCMGetClipboard::processEvent(Display *display, const
 
     // note if this is the final chunk
     if (m_data->size() == oldSize) {
-      LOG_VERBOSE("  INCR final chunk: %zu bytes total", m_data->size());
+      LOG_VERBOSE("  INCR final chunk: %d bytes total", m_data->size());
       m_done = true;
     }
   }
@@ -1350,7 +1376,7 @@ bool XWindowsClipboard::CICCCMGetClipboard::processEvent(Display *display, const
   }
 
   // this event has been processed
-  LOGC(!m_incr, (CLOG_VERBOSE "  got data, %zu bytes", m_data->size()));
+  LOGC(!m_incr, (CLOG_VERBOSE "  got data, %d bytes", m_data->size()));
   return true;
 }
 

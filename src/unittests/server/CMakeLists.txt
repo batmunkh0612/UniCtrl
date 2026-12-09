@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 if(WIN32)
-  set(extra_libs version app net)
+  set(extra_libs version app mt net)
 endif()
 
 create_test(
@@ -16,7 +16,7 @@ create_test(
 create_test(
   NAME ServerTests
   DEPENDS server
-  LIBS ${extra_libs}
+  LIBS base arch ${extra_libs}
   SOURCE ServerTests.cpp
   WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/server"
 )
@@ -24,31 +24,7 @@ create_test(
 create_test(
   NAME ClientProxyTests
   DEPENDS server
-  LIBS ${extra_libs}
+  LIBS base arch io mt net platform app ${extra_libs}
   SOURCE ClientProxyTests.cpp
-  WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/server"
-)
-
-create_test(
-  NAME ClientListenerTests
-  DEPENDS server
-  LIBS ${extra_libs}
-  SOURCE ClientListenerTests.cpp
-  WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/server"
-)
-
-create_test(
-  NAME ServerAppTests
-  DEPENDS app
-  LIBS ${extra_libs}
-  SOURCE ServerAppTests.cpp
-  WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/server"
-)
-
-create_test(
-  NAME SwitchTwoTapTests
-  DEPENDS server
-  LIBS ${extra_libs}
-  SOURCE SwitchTwoTapTests.cpp
   WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/server"
 )

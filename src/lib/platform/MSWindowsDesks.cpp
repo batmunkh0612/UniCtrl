@@ -21,34 +21,65 @@
 #include "platform/MSWindowsHook.h"
 #include "platform/MSWindowsScreen.h"
 
-#include <QString>
-
 #include <malloc.h>
 
+// these are only defined when WINVER >= 0x0500
+#if !defined(SPI_GETMOUSESPEED)
+#define SPI_GETMOUSESPEED 112
+#endif
+#if !defined(SPI_SETMOUSESPEED)
+#define SPI_SETMOUSESPEED 113
+#endif
+#if !defined(SPI_GETSCREENSAVERRUNNING)
+#define SPI_GETSCREENSAVERRUNNING 114
+#endif
+
+#if !defined(MOUSEEVENTF_HWHEEL)
+#define MOUSEEVENTF_HWHEEL 0x1000
+#endif
+
+// X button stuff
+#if !defined(WM_XBUTTONDOWN)
+#define WM_XBUTTONDOWN 0x020B
+#define WM_XBUTTONUP 0x020C
+#define WM_XBUTTONDBLCLK 0x020D
+#define WM_NCXBUTTONDOWN 0x00AB
+#define WM_NCXBUTTONUP 0x00AC
+#define WM_NCXBUTTONDBLCLK 0x00AD
+#define MOUSEEVENTF_XDOWN 0x0080
+#define MOUSEEVENTF_XUP 0x0100
+#define XBUTTON1 0x0001
+#define XBUTTON2 0x0002
+#endif
+#if !defined(VK_XBUTTON1)
+#define VK_XBUTTON1 0x05
+#define VK_XBUTTON2 0x06
+#endif
+
 // <unused>; <unused>
-#define DESKFLOW_MSG_SWITCH (DESKFLOW_HOOK_LAST_MSG + 1)
+#define DESKFLOW_MSG_SWITCH DESKFLOW_HOOK_LAST_MSG + 1
 // <unused>; <unused>
-#define DESKFLOW_MSG_ENTER (DESKFLOW_HOOK_LAST_MSG + 2)
+#define DESKFLOW_MSG_ENTER DESKFLOW_HOOK_LAST_MSG + 2
 // <unused>; <unused>
-#define DESKFLOW_MSG_LEAVE (DESKFLOW_HOOK_LAST_MSG + 3)
+#define DESKFLOW_MSG_LEAVE DESKFLOW_HOOK_LAST_MSG + 3
 // wParam = flags, HIBYTE(lParam) = virtual key, LOBYTE(lParam) = scan code
-#define DESKFLOW_MSG_FAKE_KEY (DESKFLOW_HOOK_LAST_MSG + 4)
+#define DESKFLOW_MSG_FAKE_KEY DESKFLOW_HOOK_LAST_MSG + 4
 // flags, XBUTTON id
-#define DESKFLOW_MSG_FAKE_BUTTON (DESKFLOW_HOOK_LAST_MSG + 5)
+#define DESKFLOW_MSG_FAKE_BUTTON DESKFLOW_HOOK_LAST_MSG + 5
 // x; y
-#define DESKFLOW_MSG_FAKE_MOVE (DESKFLOW_HOOK_LAST_MSG + 6)
+#define DESKFLOW_MSG_FAKE_MOVE DESKFLOW_HOOK_LAST_MSG + 6
 // xDelta; yDelta
-#define DESKFLOW_MSG_FAKE_WHEEL (DESKFLOW_HOOK_LAST_MSG + 7)
+#define DESKFLOW_MSG_FAKE_WHEEL DESKFLOW_HOOK_LAST_MSG + 7
 // POINT*; <unused>
-#define DESKFLOW_MSG_CURSOR_POS (DESKFLOW_HOOK_LAST_MSG + 8)
+#define DESKFLOW_MSG_CURSOR_POS DESKFLOW_HOOK_LAST_MSG + 8
 // IKeyState*; <unused>
-#define DESKFLOW_MSG_SYNC_KEYS (DESKFLOW_HOOK_LAST_MSG + 9)
+#define DESKFLOW_MSG_SYNC_KEYS DESKFLOW_HOOK_LAST_MSG + 9
 // install; <unused>
-#define DESKFLOW_MSG_SCREENSAVER (DESKFLOW_HOOK_LAST_MSG + 10)
+#define DESKFLOW_MSG_SCREENSAVER DESKFLOW_HOOK_LAST_MSG + 10
 // dx; dy
-#define DESKFLOW_MSG_FAKE_REL_MOVE (DESKFLOW_HOOK_LAST_MSG + 11)
+#define DESKFLOW_MSG_FAKE_REL_MOVE DESKFLOW_HOOK_LAST_MSG + 11
 // enable; <unused>
-#define DESKFLOW_MSG_FAKE_INPUT (DESKFLOW_HOOK_LAST_MSG + 12)
+#define DESKFLOW_MSG_FAKE_INPUT DESKFLOW_HOOK_LAST_MSG + 12
 
 static void send_keyboard_input(WORD wVk, WORD wScan, DWORD dwFlags)
 {
@@ -289,8 +320,7 @@ void MSWindowsDesks::saveRelativeRestorePosition(Desk *desk) const
   POINT pos{0, 0};
   if (!GetCursorPos(&pos)) {
     LOG_DEBUG(
-        "could not save relative restore position on desk \"%s\", error: %lu",
-        qUtf8Printable(QString::fromStdWString(desk->m_name)), GetLastError()
+        "could not save relative restore position on desk \"%ls\", error: %lu", desk->m_name.c_str(), GetLastError()
     );
     return;
   }
@@ -299,8 +329,8 @@ void MSWindowsDesks::saveRelativeRestorePosition(Desk *desk) const
   desk->m_relativeRestoreY = pos.y;
   desk->m_hasRelativeRestorePosition = true;
   LOG_VERBOSE(
-      "saved relative restore position on desk \"%s\": %+d,%+d", qUtf8Printable(QString::fromStdWString(desk->m_name)),
-      desk->m_relativeRestoreX, desk->m_relativeRestoreY
+      "saved relative restore position on desk \"%ls\": %+d,%+d", desk->m_name.c_str(), desk->m_relativeRestoreX,
+      desk->m_relativeRestoreY
   );
 }
 
@@ -311,8 +341,8 @@ bool MSWindowsDesks::restoreRelativeCursorPosition(Desk *desk) const
   }
 
   LOG_VERBOSE(
-      "restoring relative cursor position on desk \"%s\": %+d,%+d",
-      qUtf8Printable(QString::fromStdWString(desk->m_name)), desk->m_relativeRestoreX, desk->m_relativeRestoreY
+      "restoring relative cursor position on desk \"%ls\": %+d,%+d", desk->m_name.c_str(), desk->m_relativeRestoreX,
+      desk->m_relativeRestoreY
   );
   deskMouseMove(desk->m_relativeRestoreX, desk->m_relativeRestoreY);
   return true;
@@ -632,13 +662,10 @@ void MSWindowsDesks::deskThread(const void *vdesk)
     // create a window.  we use this window to hide the cursor.
     try {
       desk->m_window = createWindow(m_deskClass, L"DeskflowDesk");
-      LOG_DEBUG(
-          "desk %s window is %p", qUtf8Printable(QString::fromStdWString(desk->m_name)),
-          static_cast<void *>(desk->m_window)
-      );
+      LOG_DEBUG("desk %ls window is 0x%08x", desk->m_name.c_str(), desk->m_window);
     } catch (...) {
       // ignore
-      LOG_DEBUG("can't create desk window for %s", qUtf8Printable(QString::fromStdWString(desk->m_name)));
+      LOG_DEBUG("can't create desk window for %ls", desk->m_name.c_str());
     }
   }
 
@@ -827,7 +854,7 @@ void MSWindowsDesks::checkDesk()
 
     // always sync keys when switching desks to ensure keyboard modifier
     // states are correct.
-    LOG_DEBUG("switched to desk \"%s\"", qUtf8Printable(QString::fromStdWString(name)));
+    LOG_DEBUG("switched to desk \"%ls\"", name.c_str());
     bool syncKeys = false;
     if (isDeskAccessible(desk)) {
       LOG_DEBUG("desktop is accessible, syncing keyboard state after desk switch");

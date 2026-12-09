@@ -93,15 +93,12 @@ private:
   void initModule(HMODULE);
 
   void setBlockingOnSocket(SOCKET, bool blocking);
-  WSAEVENT *getUnblockEventForThread(ArchThread);
 
   [[noreturn]] void throwError(int) const override;
   [[noreturn]] void throwNameError(int) const override;
 
-  using EventList = std::list<WSAEVENT *>;
+  using EventList = std::list<WSAEVENT>;
 
   std::mutex m_mutex;
-  // separate from m_mutex, which is held across blocking DNS lookups
-  std::mutex m_unblockEventMutex;
   EventList m_unblockEvents;
 };

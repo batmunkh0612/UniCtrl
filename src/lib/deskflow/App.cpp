@@ -14,14 +14,11 @@
 #include "common/ExitCodes.h"
 #include "common/Settings.h"
 #include "deskflow/DeskflowException.h"
+#include "mt/ThreadException.h"
 
 #if defined(Q_OS_WIN)
-#include "arch/win32/ArchMiscWindows.h"
 #include "base/IEventQueue.h"
-#include "platform/MSWindowsProcess.h"
 #endif
-
-#include <QProcess>
 
 #include <stdexcept>
 
@@ -30,7 +27,7 @@
 #endif
 
 #if defined(WINAPI_XWINDOWS) or defined(WINAPI_LIBEI)
-#include "common/XDGPortalRegistry.h"
+#include "platform/XDGPortalRegistry.h"
 #endif
 
 using namespace deskflow;
@@ -85,7 +82,7 @@ void App::run(QThread &coreThread)
     // install application in to arch
     appUtil().adoptApp(this);
 
-    // fail by default so each catch need not set the result
+    // HACK: fail by default (saves us setting result in each catch)
     int result = s_exitFailed;
 
     try {
@@ -171,38 +168,16 @@ void App::handleScreenError() const
   getEvents()->addEvent(Event(EventTypes::Quit));
 }
 
-void App::runScreenCommand(bool entered)
-{
-  const auto enabledKey = entered ? Settings::Core::EnableEnterCommand : Settings::Core::EnableExitCommand;
-  if (!Settings::value(enabledKey).toBool())
-    return;
-
-  const auto name = entered ? "enter" : "exit";
-  const auto commandLine =
-      Settings::value(entered ? Settings::Core::ScreenEnterCommand : Settings::Core::ScreenExitCommand).toString();
-  LOG_DEBUG("running screen %s command: %s", name, qPrintable(commandLine));
-
-  bool started = false;
-#ifdef Q_OS_WIN
-  if (ArchMiscWindows::isProcessElevated()) {
-    LOG_DEBUG("current process is elevated, starting detached process as session user");
-    started = deskflow::platform::MSWindowsProcess::startDetachedAsSessionUser(commandLine.toStdWString());
-  } else
-#endif
-  {
-    auto args = QProcess::splitCommand(commandLine);
-    if (!args.isEmpty()) {
-      const auto program = args.takeFirst();
-      started = QProcess::startDetached(program, args);
-    }
-  }
-
-  if (!started)
-    LOG_ERR("failed to run screen %s command", name);
-}
-
 void App::quit() const
 {
   LOG_INFO("quitting");
   getEvents()->addEvent(Event(EventTypes::Quit));
+}
+
+void App::runEventsLoop(const void *)
+{
+  int exitCode = m_events->loop();
+  if (exitCode != s_exitSuccess) {
+    throw ThreadExitException(new LoopErrorCode(exitCode));
+  }
 }

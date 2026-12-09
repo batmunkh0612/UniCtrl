@@ -23,7 +23,8 @@ UINT MSWindowsClipboard::s_ownershipFormat = 0;
 MSWindowsClipboard::MSWindowsClipboard(HWND window)
     : m_window(window),
       m_time(0),
-      m_facade(new MSWindowsClipboardFacade())
+      m_facade(new MSWindowsClipboardFacade()),
+      m_deleteFacade(true)
 {
   // add converters, most desired first
   m_converters.push_back(new MSWindowsClipboardUTF16Converter);
@@ -34,7 +35,19 @@ MSWindowsClipboard::MSWindowsClipboard(HWND window)
 MSWindowsClipboard::~MSWindowsClipboard()
 {
   clearConverters();
+
+  // dependency injection causes confusion over ownership, so we need
+  // logic to decide whether or not we delete the facade. there must
+  // be a more elegant way of doing this.
+  if (m_deleteFacade)
+    delete m_facade;
+}
+
+void MSWindowsClipboard::setFacade(IMSWindowsClipboardFacade &facade)
+{
   delete m_facade;
+  m_facade = &facade;
+  m_deleteFacade = false;
 }
 
 bool MSWindowsClipboard::emptyUnowned()
@@ -85,7 +98,7 @@ void MSWindowsClipboard::add(Format format, const std::string &data)
     if (converter->getFormat() == format) {
       HANDLE win32Data = converter->fromIClipboard(data);
       if (win32Data != nullptr) {
-        LOG_DEBUG("add %zu bytes to clipboard format: %d", data.size(), format);
+        LOG_DEBUG("add %d bytes to clipboard format: %d", data.size(), format);
         m_facade->write(win32Data, converter->getWin32Format());
         isSucceeded = true;
         break;

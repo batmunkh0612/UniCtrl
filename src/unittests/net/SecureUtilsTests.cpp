@@ -9,12 +9,6 @@
 
 #include "net/SecureUtils.h"
 
-#include <QTemporaryDir>
-
-#if !defined(Q_OS_WIN)
-#include <sys/stat.h>
-#endif
-
 using namespace deskflow;
 
 void SecureUtilsTests::checkHex()
@@ -50,40 +44,6 @@ void SecureUtilsTests::checkArt()
                                                      "║+o*Bo .          ║\n"
                                                      "╚═════════════════╝"
   );
-}
-
-void SecureUtilsTests::generateCert_keyFileOwnerOnly()
-{
-#if defined(Q_OS_WIN)
-  QSKIP("the key file is protected by a DACL on Windows");
-#else
-  QTemporaryDir dir;
-  const auto path = dir.filePath(QStringLiteral("cert.pem"));
-  const auto nativePath = QFile::encodeName(path);
-  struct stat info = {};
-
-  generatePemSelfSignedCert(path);
-  QCOMPARE(::stat(nativePath.constData(), &info), 0);
-  QCOMPARE(int(info.st_mode & 0777), 0600);
-
-  QCOMPARE(::chmod(nativePath.constData(), 0644), 0);
-  QFile oldFile(path);
-  QVERIFY(oldFile.open(QIODevice::ReadOnly));
-  const auto oldContents = oldFile.readAll();
-  QFile heldOpen(path);
-  QVERIFY(heldOpen.open(QIODevice::ReadOnly | QIODevice::Unbuffered));
-
-  generatePemSelfSignedCert(path);
-  QCOMPARE(::stat(nativePath.constData(), &info), 0);
-  QCOMPARE(int(info.st_mode & 0777), 0600);
-
-  // a reader that opened the old, world-readable file must not see the new key
-  QCOMPARE(heldOpen.readAll(), oldContents);
-  QFile newFile(path);
-  QVERIFY(newFile.open(QIODevice::ReadOnly));
-  QVERIFY(newFile.readAll() != oldContents);
-  QVERIFY(!QFile::exists(path + QStringLiteral(".tmp")));
-#endif
 }
 
 QTEST_MAIN(SecureUtilsTests)

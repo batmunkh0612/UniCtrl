@@ -45,10 +45,6 @@ Thread::~Thread()
 
 Thread &Thread::operator=(const Thread &thread)
 {
-  if (this == &thread) {
-    return *this;
-  }
-
   // copy given thread and release ours
   ArchThread copy = ARCH->copyThread(thread.m_thread);
   ARCH->closeThread(m_thread);

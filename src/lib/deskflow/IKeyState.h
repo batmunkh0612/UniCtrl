@@ -27,7 +27,7 @@ public:
   inline static const auto s_numButtons = 0x200;
 
   //! Key event data
-  class KeyInfo : public EventData
+  class KeyInfo
   {
   public:
     static KeyInfo *alloc(KeyID, KeyModifierMask, KeyButton, int32_t count);

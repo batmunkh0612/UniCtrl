@@ -9,21 +9,10 @@
 
 #include "deskflow/IKeyState.h"
 
-#include <memory>
-
 void IKeyStateTests::allocDestination()
 {
-  const std::unique_ptr<IKeyState::KeyInfo> info(IKeyState::KeyInfo::alloc(1, 2, 3, 4, {"test1", "test2"}));
+  auto info = IKeyState::KeyInfo::alloc(1, 2, 3, 4, {"test1", "test2"});
   QCOMPARE(info->m_screens, ":test1:test2:");
-}
-
-void IKeyStateTests::alloc_inEvent_ownedAsDataObject()
-{
-  Event event(EventTypes::KeyStateKeyDown, nullptr, IKeyState::KeyInfo::alloc(1, 2, 3, 4, {"test1"}));
-
-  QVERIFY(event.getDataObject() != nullptr);
-  QVERIFY(event.getData() == nullptr);
-  Event::deleteData(event);
 }
 
 QTEST_MAIN(IKeyStateTests)

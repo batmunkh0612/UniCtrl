@@ -27,31 +27,9 @@ The path of the settings file will be used as the base for all other config file
 ### Windows
 
   1. `<install-path>/settings/Deskflow.conf`
-  2. `%USERPROFILE%\AppData\Roaming\Deskflow\Deskflow.conf`
-  3. `C:\ProgramData\Deskflow\Deskflow.conf`, used only when SYSTEM or Administrators own it, its folder and
-     everything in that folder, and no one else may change any of them
+  2. Windows Registry `HKCU\Software\Deskflow\Deskflow`
 
-As on other systems, the folder of the settings file is the base for all other config files (TLS certificate,
-trusted fingerprints, server config), whichever process reads it, so the GUI and a core the daemon starts as
-SYSTEM always find the same files.
-
-`C:\ProgramData\Deskflow\` is admin-only: the installer and the daemon let users only read it. It holds the
-daemon log and settings an administrator deploys. With deployed settings, the certificate and trusted
-fingerprints are machine-wide too: only an elevated GUI can create the certificate or confirm a new peer, and
-every user of the computer can read the certificate, including its private key, as their cores use it. Any
-local user can therefore present this computer's TLS identity; deploy per-user settings if that matters. At startup the daemon moves aside, with `.untrusted-` added
-to the name, anything in the folder a standard user could have written, such as the `tls` folder earlier versions
-let every user write. If it cannot, it logs to `%USERPROFILE%\AppData\Roaming\Deskflow\` of the SYSTEM account and
-will not start a core with settings from the folder.
-
-Earlier versions kept every user's certificate and trusted fingerprints in `C:\ProgramData\Deskflow\tls`; they
-are not carried over, so a new certificate is generated and peers are confirmed again.
-
-In service mode the core is only elevated (see `elevate` below) when an elevated GUI (Run as administrator)
-both sent the settings and started the core. Otherwise it runs as the logged-in user, cannot control
-elevated windows or UAC prompts, and the GUI log says why. Only settings sent by an elevated GUI start the
-core at boot; what an earlier version saved is not trusted for this, so after an upgrade the core starts at
-boot again once an elevated GUI has started it.
+Windows will save to the install dir if settings are loaded from there. If not, it saves any other config files in: `C:\ProgramData\Deskflow\`
 
 When using settings from the install dir, the service mode will not be available.
 
@@ -75,7 +53,7 @@ It will begin with `[client]`
 |:--------------------------|:------------------:|:-----------|
 | dynamicConnectionInterval | `true` or `false`  | Use dynamic connection retry times based on number of previously failed attempts [default: false] |
 | languageSync              | `true` or `false`  | Sync to server language [default: true] |
-| remoteHost                | `IP` or `hostname` | The remote host(s) to connect to, each with an optional port as `host:port` (joining a host saves `address:port`). Use a comma separated list when you want to try several hosts |
+| remoteHost                | `IP` or `hostname` | The remote host(s) to connect to. Use a comma separated list when you want to try several hosts |
 | yScrollScale              | Double 0.1 - 10.0  | Vertical mouse scrolling will be scaled by this amount on the client [default: 1.0] |
 | xScrollScale              | Double 0.1 - 10.0  | Horizontal mouse scrolling will be scaled by this amount on the client [default: 1.0] |
 | invertYScroll             | `true` or `false`  | Invert vertical scroll on this client [default: false] |
@@ -95,7 +73,6 @@ This section contains general options it will begin with `[core]`
 | preventSleep  | `true` or `false` | Prevent sleep when Deskflow is active [default: false] |
 | processMode   | `1` or `0`        | The mode we use to start the process Service or Desktop |
 | computerName  | string            | Name used to identify the computer [default: machine's hostname] |
-| displayName   | string            | Name other computers show for this one when hosting or joining, up to 64 characters [default: computerName] |
 | useHooks      | `true` or `false` | If Windows uses hooks or not [default: true] |
 | language      | 639 language      | The language to display the GUI in [default: en] |
 | enableEnterCommand | `true` or `false` | Should the enter command be triggered when the screen is entered [defaut: false] |
@@ -120,7 +97,6 @@ This section contains options used by the GUI it will begin with `[gui]`
 
 |Option                          | Valid Values      |Description|
 |:-------------------------------|:-----------------:|:-----------|
-| advancedView                   | `true` or `false` | When true the GUI shows the server and client settings instead of Host and Join [default: false] |
 | autoHide                       | `true` or `false` | When true the app will hide itself on start up [default: false] |
 | enableUpdateCheck              | `true` or `false` | When true check the update URL to see if a new version was released on start up [default: false] |
 | closeReminder                  | `true` or `false` | Used to track if we have shown the reminder that when you close the app it remain running in the background  [default: true]|
@@ -133,20 +109,6 @@ This section contains options used by the GUI it will begin with `[gui]`
 | shownVerionInTitle             | `true` or `false` | When `true` GUI will include the version in the window title [default: false] |
 | startCoreWithGui               | `true` or `false` | When true the Core will be started with the GUI. It is set to the Core's state on exit. |
 | updateCheckUrl                 | URL               | The URL to use when checking for a new version number, it should return a version [default: https://api.deskflow.org/version]|
-
-### LAN
-
-This section contains options used by Host and Join it will begin with `[lan]`. See the help for what Host and Join do.
-
-|Option      | Valid Values |Description|
-|:-----------|:------------:|:-----------|
-| hostId     | UUID         | Identifies this computer to the others when hosting, generated the first time this computer hosts or looks for hosts |
-| hostingEnabled | `true` or `false` | Set when Host is chosen and cleared by Stop hosting (and when hosting ends for another reason). A server that is running when the application starts is shown as hosting again only while this is `true` and `tlsEnabled` and `checkPeerFingerprints` are `true`; nothing is changed or restarted for that. A running server that does not qualify is left as it is and this is set to `false`. [default: false] |
-| password   | string       | Password computers need to join this one instead of a code, at least 8 characters, stored as plain text: anyone who can read the settings file can read it. When empty, a new six-digit code is made each time this computer hosts [default: empty] |
-| pairedHosts| list         | Hosts this computer joined before (id, name, last address and certificate fingerprint), joined again without a code. An entry is removed when the host can't be joined or answers with another certificate |
-| clientNames| list         | The names computers that joined this host call themselves (screen name and name), shown in its list of joined computers |
-
-Joining trusts the certificate of the other computer permanently. The fingerprints are kept in `tls/trusted-clients` (computers that joined this host) and `tls/trusted-servers` (hosts this computer joined), next to the settings file. There is no way to revoke one in the application yet: quit and delete its line from the file.
 
 ### Log
 
@@ -611,7 +573,7 @@ section: screens
 end
 ```
 
-See also: the man page for ''unictrl-core''.
+See also: the man page for ''deskflow-core''.
 
 ### Stacked Example
 

@@ -41,11 +41,11 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # Fallback for when git can not be found
 set(DESKFLOW_VERSION_MAJOR 1)
-set(DESKFLOW_VERSION_MINOR 0)
+set(DESKFLOW_VERSION_MINOR 26)
 set(DESKFLOW_VERSION_PATCH 0)
 set(DESKFLOW_VERSION_TWEAK 0)
 
-# The version is fixed above; only the commit hash is read from git
+# Get the version from git if it's a git repository
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/.git)
   find_package(Git)
   if(GIT_FOUND)
@@ -55,6 +55,29 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/.git)
       OUTPUT_VARIABLE GIT_SHA_SHORT
       ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE
     )
+    execute_process(
+      COMMAND ${GIT_EXECUTABLE} describe --long --match v* --always
+      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+      OUTPUT_VARIABLE GITREV
+      ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE
+    )
+    string(FIND "${GITREV}" "v" isRev)
+    if(NOT ${isRev} EQUAL -1)
+      string(REGEX MATCH [0-9]+ MAJOR ${GITREV})
+      string(REGEX MATCH \\.[0-9]+ MINOR ${GITREV})
+      string(REPLACE "." "" MINOR "${MINOR}")
+      string(REGEX MATCH [0-9]+\- PATCH ${GITREV})
+      string(REPLACE "-" "" PATCH "${PATCH}")
+      string(REGEX MATCH \-[0-9]+\- TWEAK ${GITREV})
+      string(REPLACE "-" "" TWEAK "${TWEAK}")
+      set(DESKFLOW_VERSION_MAJOR ${MAJOR})
+      set(DESKFLOW_VERSION_MINOR ${MINOR})
+      set(DESKFLOW_VERSION_PATCH ${PATCH})
+      set(DESKFLOW_VERSION_TWEAK ${TWEAK})
+    else()
+      set(DESKFLOW_VERSION_TWEAK "9999")
+    endif()
+    unset(GITREV)
   endif()
 endif()
 
@@ -76,11 +99,11 @@ project(
 )
 
 # Define Additional "PROJECT" vars for packaging and metadata
-set(CMAKE_PROJECT_PROPER_NAME "UniCtrl")
+set(CMAKE_PROJECT_PROPER_NAME "Deskflow")
 set(CMAKE_PROJECT_VENDOR "${CMAKE_PROJECT_PROPER_NAME} Devs")
 set(CMAKE_PROJECT_COPYRIGHT "(C) 2024-2026 ${CMAKE_PROJECT_VENDOR}")
 set(CMAKE_PROJECT_CONTACT "${CMAKE_PROJECT_PROPER_NAME} <maintainers@deskflow.org>")
-set(CMAKE_PROJECT_REV_FQDN "io.github.batmunkh0612.unictrl")
+set(CMAKE_PROJECT_REV_FQDN "org.deskflow.deskflow")
 
 #Unset the vars used in the project call
 unset(DESKFLOW_VERSION_MAJOR)
@@ -211,42 +234,6 @@ else()
   set(CMAKE_INSTALL_LICENSE_DIR ${CMAKE_INSTALL_DATADIR}/licenses/${CMAKE_PROJECT_NAME})
   set(CMAKE_INSTALL_I18N_DIR ${CMAKE_INSTALL_DATADIR}/${CMAKE_PROJECT_NAME}/translations)
 endif()
-
-if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)
-  # Interface overrides (IScreen, IClient, platform backends) routinely ignore parameters
-  add_compile_options(-Wall -Wextra -Wno-unused-parameter)
-elseif(MSVC)
-  # CMP0092 dropped CMake's implicit /W3, which left MSVC at /W1.
-  # Narrowing (C4244/C4267) is off to match GCC/Clang, which don't enable -Wconversion;
-  # C4062 (enumerator not handled in switch) is -Wswitch's counterpart.
-  # Language-guarded so the flags never reach rc.exe.
-  # ponytail: /W3 not /W4, raise it once a Windows build is warning-clean at /W4
-  add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:/W3;/wd4244;/wd4267;/w34062>")
-endif()
-
-set(ENABLE_SANITIZERS "" CACHE STRING "Sanitizers to build with, e.g. \"address;undefined\" or \"thread\" (GCC/Clang)")
-if(ENABLE_SANITIZERS)
-  if(NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" OR MSVC)
-    message(FATAL_ERROR "ENABLE_SANITIZERS needs GCC or Clang")
-  endif()
-  list(JOIN ENABLE_SANITIZERS "," sanitizers)
-  message(STATUS "Enabling sanitizers: ${sanitizers}")
-  add_compile_options(-fsanitize=${sanitizers} -fno-omit-frame-pointer)
-  if("undefined" IN_LIST ENABLE_SANITIZERS)
-    add_compile_options(-fno-sanitize-recover=undefined)
-    add_compile_definitions(DESKFLOW_UBSAN)
-  endif()
-  add_link_options(-fsanitize=${sanitizers})
-endif()
-
-option(ENABLE_FUZZING "Build the fuzz targets in src/fuzz" OFF)
-if(ENABLE_FUZZING AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-  # libFuzzer follows coverage, so the libraries under test need it as well as the targets
-  add_compile_options(-fsanitize=fuzzer-no-link)
-endif()
-
-# Top level so `ctest --test-dir <build>` finds the tests
-enable_testing()
 
 add_subdirectory(docs)
 

@@ -105,19 +105,37 @@ std::string vformat(const char *fmt, va_list args)
 
 std::string sprintf(const char *fmt, ...)
 {
-  va_list args;
-  va_start(args, fmt);
-  va_list sizeArgs;
-  va_copy(sizeArgs, args);
-  const int n = vsnprintf(nullptr, 0, fmt, sizeArgs);
-  va_end(sizeArgs);
+  char tmp[1024];
+  char *buffer = tmp;
+  auto len = static_cast<int>(std::size(tmp));
 
   std::string result;
-  if (n > 0) {
-    result.resize(n);
-    (void)vsnprintf(result.data(), result.size() + 1, fmt, args);
+  while (buffer != nullptr) {
+    // try printing into the buffer
+    va_list args;
+    va_start(args, fmt);
+    int n = vsnprintf(buffer, len, fmt, args);
+    va_end(args);
+
+    // if the buffer wasn't big enough then make it bigger and try again
+    if (n < 0 || n > len) {
+      if (buffer != tmp) {
+        delete[] buffer;
+      }
+      len *= 2;
+      buffer = new char[len];
+    }
+
+    // if it was big enough then save the string and don't try again
+    else {
+      result = buffer;
+      if (buffer != tmp) {
+        delete[] buffer;
+      }
+      buffer = nullptr;
+    }
   }
-  va_end(args);
+
   return result;
 }
 

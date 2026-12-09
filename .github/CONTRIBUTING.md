@@ -1,11 +1,13 @@
-# Contributing to UniCtrl
+# Contributing to Deskflow
 
-Thanks for helping. UniCtrl is a fork of Deskflow, so changes that belong in the shared input-sharing core
-may also be worth sending upstream to [deskflow/deskflow](https://github.com/deskflow/deskflow).
+Thanks for your interest in contributing to Deskflow! We welcome all kinds of contributions — bug reports, feature suggestions, documentation improvements, and code.
 
-1. Open an issue first for anything bigger than a small fix.
-2. Branch from `master`, keep the change focused and build it with the steps in [README](README.md).
-3. Add or update tests for logic changes (`BUILD_TESTS` is on by default).
-4. Open a pull request describing what changed and why.
+## Read the Full Guidelines
 
-See [docs/dev/contributing.md](../docs/dev/contributing.md) for code style and architecture notes.
+To keep this repository clean and contribution-friendly, we've outlined our full contributing guidelines on the Deskflow Wiki:
+
+👉 [How to Contribute to Deskflow](https://github.com/deskflow/deskflow/wiki/Contributing)
+
+Please take a moment to read through the page before opening an issue or submitting a pull request.
+
+Thanks again for helping make Deskflow better!

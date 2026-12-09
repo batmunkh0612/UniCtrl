@@ -15,9 +15,10 @@
 #include "base/IEventQueue.h"
 #include "base/Log.h"
 #include "base/TMethodJob.h"
+#include "client/Client.h"
 #include "common/ExitCodes.h"
 #include "common/Settings.h"
-#include "deskflow/AppUtil.h"
+#include "deskflow/ClientApp.h"
 #include "deskflow/Clipboard.h"
 #include "deskflow/DisplayInvalidException.h"
 #include "deskflow/KeyMap.h"
@@ -39,7 +40,6 @@
 #include <libproc.h>
 #include <mach-o/dyld.h>
 #include <math.h>
-#include <utility>
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -80,6 +80,9 @@ void avoidHesitatingCursor();
 // OSXScreen
 //
 
+bool OSXScreen::s_testedForGHOM = false;
+bool OSXScreen::s_hasGHOM = false;
+
 OSXScreen::OSXScreen(IEventQueue *events, bool isPrimary, bool enableLangSync)
     : PlatformScreen(events),
       m_isPrimary(isPrimary),
@@ -87,16 +90,19 @@ OSXScreen::OSXScreen(IEventQueue *events, bool isPrimary, bool enableLangSync)
       m_cursorPosValid(false),
       MouseButtonEventMap(NumButtonIDs),
       m_cursorHidden(false),
+      m_keyState(nullptr),
       m_sequenceNumber(0),
+      m_screensaver(nullptr),
       m_screensaverNotify(false),
       m_ownClipboard(false),
       m_clipboardTimer(nullptr),
       m_axTimer(nullptr),
       m_hiddenWindow(nullptr),
       m_userInputWindow(nullptr),
-      m_switchEventHandlerRef(nullptr),
-      m_pmMutex(std::make_unique<Mutex>()),
-      m_pmThreadReady(std::make_unique<CondVar<bool>>(m_pmMutex.get(), false)),
+      m_switchEventHandlerRef(0),
+      m_pmMutex(new Mutex),
+      m_pmWatchThread(nullptr),
+      m_pmThreadReady(new CondVar<bool>(m_pmMutex, false)),
       m_pmRootPort(0),
       m_activeModifierHotKey(0),
       m_activeModifierHotKeyMask(0),
@@ -106,7 +112,8 @@ OSXScreen::OSXScreen(IEventQueue *events, bool isPrimary, bool enableLangSync)
       m_clickState(1),
       m_lastSingleClickXCursor(0),
       m_lastSingleClickYCursor(0),
-      m_events(events)
+      m_events(events),
+      m_impl(nullptr)
 {
   m_displayID = CGMainDisplayID();
   if (!updateScreenShape(m_displayID, 0)) {
@@ -114,8 +121,8 @@ OSXScreen::OSXScreen(IEventQueue *events, bool isPrimary, bool enableLangSync)
   }
 
   try {
-    m_screensaver = std::make_unique<OSXScreenSaver>(m_events, getEventTarget());
-    m_keyState = std::make_unique<OSXKeyState>(m_events, AppUtil::instance().getKeyboardLayoutList(), enableLangSync);
+    m_screensaver = new OSXScreenSaver(m_events, getEventTarget());
+    m_keyState = new OSXKeyState(m_events, AppUtil::instance().getKeyboardLayoutList(), enableLangSync);
 
     if (Settings::value(Settings::Core::PreventSleep).toBool()) {
       m_powerManager.disableSleep();
@@ -151,17 +158,20 @@ OSXScreen::OSXScreen(IEventQueue *events, bool isPrimary, bool enableLangSync)
 
     // create thread for monitoring system power state.
     *m_pmThreadReady = false;
-    m_carbonLoopMutex = std::make_unique<Mutex>();
-    m_carbonLoopReady = std::make_unique<CondVar<bool>>(m_carbonLoopMutex.get(), false);
+    m_carbonLoopMutex = new Mutex();
+    m_carbonLoopReady = new CondVar<bool>(m_carbonLoopMutex, false);
     LOG_DEBUG("starting watchSystemPowerThread");
-    m_pmWatchThread = std::make_unique<Thread>(new TMethodJob<OSXScreen>(this, &OSXScreen::watchSystemPowerThread));
+    m_pmWatchThread = new Thread(new TMethodJob<OSXScreen>(this, &OSXScreen::watchSystemPowerThread));
   } catch (...) {
     m_events->removeHandler(EventTypes::OsxScreenConfirmSleep, getEventTarget());
-    if (m_switchEventHandlerRef != nullptr) {
+    if (m_switchEventHandlerRef != 0) {
       RemoveEventHandler(m_switchEventHandlerRef);
     }
 
     CGDisplayRemoveReconfigurationCallback(displayReconfigurationCallback, this);
+
+    delete m_keyState;
+    delete m_screensaver;
     throw;
   }
 
@@ -184,7 +194,7 @@ OSXScreen::~OSXScreen()
   if (m_pmWatchThread) {
     // make sure the thread has setup the runloop.
     {
-      Lock lock(m_pmMutex.get());
+      Lock lock(m_pmMutex);
       while (!(bool)*m_pmThreadReady) {
         m_pmThreadReady->wait();
       }
@@ -194,8 +204,11 @@ OSXScreen::~OSXScreen()
     LOG_DEBUG("stopping watchSystemPowerThread");
     CFRunLoopStop(m_pmRunloop);
     m_pmWatchThread->wait();
-    m_pmWatchThread.reset();
+    delete m_pmWatchThread;
+    m_pmWatchThread = nullptr;
   }
+  delete m_pmThreadReady;
+  delete m_pmMutex;
 
   m_events->removeHandler(EventTypes::OsxScreenConfirmSleep, getEventTarget());
 
@@ -203,8 +216,11 @@ OSXScreen::~OSXScreen()
 
   CGDisplayRemoveReconfigurationCallback(displayReconfigurationCallback, this);
 
-  m_keyState.reset();
-  m_screensaver.reset();
+  delete m_keyState;
+  delete m_screensaver;
+
+  delete m_carbonLoopMutex;
+  delete m_carbonLoopReady;
 }
 
 void *OSXScreen::getEventTarget() const
@@ -240,6 +256,8 @@ void OSXScreen::getCursorPos(int32_t &x, int32_t &y) const
 
 void OSXScreen::reconfigure(uint32_t activeSides)
 {
+  const static auto sidesText = sidesMaskToString(activeSides);
+  LOG_DEBUG("active sides: %s (0x%02x)", sidesText.c_str(), activeSides);
   m_activeSides = activeSides;
 }
 
@@ -272,16 +290,12 @@ void OSXScreen::warpCursor(int32_t x, int32_t y)
 
 void OSXScreen::fakeInputBegin()
 {
-  // synthesized input is not told apart from user input on this platform
-  static bool s_logged = false;
-  if (!std::exchange(s_logged, true)) {
-    LOG_DEBUG("suppressing synthesized input on the primary screen is not supported");
-  }
+  // FIXME -- not implemented
 }
 
 void OSXScreen::fakeInputEnd()
 {
-  // nothing to undo, see fakeInputBegin()
+  // FIXME -- not implemented
 }
 
 int32_t OSXScreen::getJumpZoneSize() const
@@ -372,6 +386,7 @@ void OSXScreen::unregisterHotKey(uint32_t id)
     okay = (UnregisterEventHotKey(i->second.getRef()) == noErr);
   } else {
     okay = false;
+    // XXX -- this is inefficient
     for (ModifierHotKeyMap::iterator j = m_modifierHotKeys.begin(); j != m_modifierHotKeys.end(); ++j) {
       if (j->second == id) {
         m_modifierHotKeys.erase(j);
@@ -684,12 +699,16 @@ void OSXScreen::enable()
   m_events->addHandler(EventTypes::Timer, m_axTimer, [this](const auto &) { checkAXPermissions(); });
 
   if (m_isPrimary) {
+    // FIXME -- start watching jump zones
+
     // kCGEventTapOptionDefault = 0x00000000 (Missing in 10.4, so specified literally)
     m_eventTapPort = CGEventTapCreate(
         kCGHIDEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault, kCGEventMaskForAllEvents, handleCGInputEvent,
         this
     );
   } else {
+    // FIXME -- prevent system from entering power save mode
+
     hideCursor();
 
     // warp the mouse to the cursor center
@@ -733,6 +752,8 @@ void OSXScreen::disable()
 {
   showCursor();
 
+  // FIXME -- stop watching jump zones, stop capturing input
+
   if (m_eventTapRunLoop) {
     CFRunLoopStop(m_eventTapRunLoop);
   }
@@ -751,6 +772,7 @@ void OSXScreen::disable()
     CFRelease(m_eventTapPort);
     m_eventTapPort = nullptr;
   }
+  // FIXME -- allow system to enter power saving mode
 
   if (m_clipboardTimer != nullptr) {
     m_events->removeHandler(EventTypes::Timer, m_clipboardTimer);
@@ -901,8 +923,8 @@ void OSXScreen::handleSystemEvent(const Event &event)
     switch (GetEventKind(*carbonEvent)) {
     case kDeskflowEventMouseScroll: {
       OSStatus r;
-      SInt32 xScroll = 0;
-      SInt32 yScroll = 0;
+      long xScroll;
+      long yScroll;
 
       // get scroll amount
       r = GetEventParameter(
@@ -921,10 +943,7 @@ void OSXScreen::handleSystemEvent(const Event &event)
       if (xScroll != 0 || yScroll != 0) {
         onMouseWheel(-mapScrollWheelToDeskflow(xScroll), mapScrollWheelToDeskflow(yScroll));
       }
-      break;
     }
-    default:
-      break;
     }
     break;
 
@@ -933,8 +952,6 @@ void OSXScreen::handleSystemEvent(const Event &event)
     case kEventHotKeyPressed:
     case kEventHotKeyReleased:
       onHotKey(*carbonEvent);
-      break;
-    default:
       break;
     }
 
@@ -961,8 +978,6 @@ void OSXScreen::handleSystemEvent(const Event &event)
     case kEventWindowFocusRelinquish:
       LOG_VERBOSE("focus released");
       break;
-    default:
-      break;
     }
     break;
 
@@ -977,7 +992,7 @@ bool OSXScreen::onMouseMove(CGEventRef event)
   if (m_isOnScreen) {
     // motion on primary screen.  the event may have been queued a while, so
     // query the live cursor position rather than the stale event position.
-    CGEventRef posEvent = CGEventCreate(nullptr);
+    CGEventRef posEvent = CGEventCreate(NULL);
     CGPoint pos = CGEventGetLocation(posEvent);
     CFRelease(posEvent);
     CGFloat mx = pos.x;
@@ -1287,7 +1302,7 @@ void OSXScreen::updateButtons()
 
 IKeyState *OSXScreen::getKeyState() const
 {
-  return m_keyState.get();
+  return m_keyState;
 }
 
 bool OSXScreen::updateScreenShape(const CGDirectDisplayID, const CGDisplayChangeSummaryFlags flags)
@@ -1308,8 +1323,13 @@ bool OSXScreen::updateScreenShape()
     return false;
   }
 
-  std::vector<CGDirectDisplayID> displays(displayCount);
-  if (CGGetActiveDisplayList(displayCount, displays.data(), &displayCount) != CGDisplayNoErr) {
+  CGDirectDisplayID *displays = new CGDirectDisplayID[displayCount];
+  if (displays == nullptr) {
+    return false;
+  }
+
+  if (CGGetActiveDisplayList(displayCount, displays, &displayCount) != CGDisplayNoErr) {
+    delete[] displays;
     return false;
   }
 
@@ -1332,6 +1352,7 @@ bool OSXScreen::updateScreenShape()
   m_xCenter = (rect.origin.x + rect.size.width) / 2;
   m_yCenter = (rect.origin.y + rect.size.height) / 2;
 
+  delete[] displays;
   // We want to notify the peer screen whether we are primary screen or not
   sendEvent(EventTypes::ScreenShapeChanged);
 
@@ -1383,7 +1404,7 @@ void OSXScreen::watchSystemPowerThread(const void *)
 {
   io_object_t notifier;
   IONotificationPortRef notificationPortRef;
-  CFRunLoopSourceRef runloopSourceRef = nullptr;
+  CFRunLoopSourceRef runloopSourceRef = 0;
 
   m_pmRunloop = CFRunLoopGetCurrent();
   // install system power change callback
@@ -1397,7 +1418,7 @@ void OSXScreen::watchSystemPowerThread(const void *)
 
   // thread is ready
   {
-    Lock lock(m_pmMutex.get());
+    Lock lock(m_pmMutex);
     *m_pmThreadReady = true;
     m_pmThreadReady->signal();
   }
@@ -1416,7 +1437,7 @@ void OSXScreen::watchSystemPowerThread(const void *)
   m_events->waitForReady();
 
   {
-    Lock lockCarbon(m_carbonLoopMutex.get());
+    Lock lockCarbon(m_carbonLoopMutex);
     if (*m_carbonLoopReady == false) {
 
       // we signalling carbon loop ready before starting
@@ -1440,7 +1461,7 @@ void OSXScreen::watchSystemPowerThread(const void *)
     CFRelease(runloopSourceRef);
   }
 
-  Lock lock(m_pmMutex.get());
+  Lock lock(m_pmMutex);
   IODeregisterForSystemPower(&notifier);
   m_pmRootPort = 0;
   LOG_DEBUG("stopped watchSystemPowerThread");
@@ -1473,7 +1494,7 @@ void OSXScreen::handlePowerChangeRequest(natural_t messageType, void *messageArg
     break;
   }
 
-  Lock lock(m_pmMutex.get());
+  Lock lock(m_pmMutex);
   if (m_pmRootPort != 0) {
     IOAllowPowerChange(m_pmRootPort, (long)messageArg);
   }
@@ -1483,7 +1504,7 @@ void OSXScreen::handleConfirmSleep(const Event &event)
 {
   long messageArg = (long)event.getData();
   if (messageArg != 0) {
-    Lock lock(m_pmMutex.get());
+    Lock lock(m_pmMutex);
     if (m_pmRootPort != 0) {
       // deliver suspend event immediately.
       m_events->addEvent(
@@ -1503,11 +1524,106 @@ bool OSXScreen::checkAXPermissions()
   }
   LOG_CRIT("process is not trusted anymore, quitting");
   disable();
-  m_events->addEvent(Event(EventTypes::Quit, nullptr, new ExitEventData(s_exitFailed)));
+  App &app = App::instance();
+  app.getEvents()->addEvent(Event(EventTypes::Quit, nullptr, new ExitEventData(s_exitFailed)));
   return false;
 }
 
 #pragma mark -
+
+//
+// GLOBAL HOTKEY OPERATING MODE SUPPORT (10.3)
+//
+// CoreGraphics private API (OSX 10.3)
+// Source: http://ichiro.nnip.org/osx/Cocoa/GlobalHotkey.html
+//
+// We load the functions dynamically because they're not available in
+// older SDKs.  We don't use weak linking because we want users of
+// older SDKs to build an app that works on newer systems and older
+// SDKs will not provide the symbols.
+//
+// FIXME: This is hosed as of OS 10.5; patches to repair this are
+// a good thing.
+//
+#if 0
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef int CGSConnection;
+typedef enum {
+  CGSGlobalHotKeyEnable = 0,
+  CGSGlobalHotKeyDisable = 1,
+} CGSGlobalHotKeyOperatingMode;
+
+extern CGSConnection _CGSDefaultConnection(void) WEAK_IMPORT_ATTRIBUTE;
+extern CGError CGSGetGlobalHotKeyOperatingMode(CGSConnection connection, CGSGlobalHotKeyOperatingMode *mode) WEAK_IMPORT_ATTRIBUTE;
+extern CGError CGSSetGlobalHotKeyOperatingMode(CGSConnection connection, CGSGlobalHotKeyOperatingMode mode) WEAK_IMPORT_ATTRIBUTE;
+
+typedef CGSConnection (*_CGSDefaultConnection_t)(void);
+typedef CGError (*CGSGetGlobalHotKeyOperatingMode_t)(CGSConnection connection, CGSGlobalHotKeyOperatingMode *mode);
+typedef CGError (*CGSSetGlobalHotKeyOperatingMode_t)(CGSConnection connection, CGSGlobalHotKeyOperatingMode mode);
+
+static _CGSDefaultConnection_t				s__CGSDefaultConnection;
+static CGSGetGlobalHotKeyOperatingMode_t	s_CGSGetGlobalHotKeyOperatingMode;
+static CGSSetGlobalHotKeyOperatingMode_t	s_CGSSetGlobalHotKeyOperatingMode;
+
+#ifdef __cplusplus
+}
+#endif
+
+#define LOOKUP(name_)                                                                                                  \
+  s_##name_ = nullptr;                                                                                                 \
+  if (NSIsSymbolNameDefinedWithHint("_" #name_, "CoreGraphics")) {                                                     \
+    s_##name_ = (name_##_t)NSAddressOfSymbol(NSLookupAndBindSymbolWithHint("_" #name_, "CoreGraphics"));               \
+  }
+
+bool OSXScreen::isGlobalHotKeyOperatingModeAvailable()
+{
+  if (!s_testedForGHOM) {
+    s_testedForGHOM = true;
+    LOOKUP(_CGSDefaultConnection);
+    LOOKUP(CGSGetGlobalHotKeyOperatingMode);
+    LOOKUP(CGSSetGlobalHotKeyOperatingMode);
+    s_hasGHOM = (s__CGSDefaultConnection != nullptr &&
+                 s_CGSGetGlobalHotKeyOperatingMode != nullptr &&
+                 s_CGSSetGlobalHotKeyOperatingMode != nullptr);
+  }
+  return s_hasGHOM;
+}
+
+void OSXScreen::setGlobalHotKeysEnabled(bool enabled)
+{
+  if (isGlobalHotKeyOperatingModeAvailable()) {
+    CGSConnection conn = s__CGSDefaultConnection();
+
+    CGSGlobalHotKeyOperatingMode mode;
+    s_CGSGetGlobalHotKeyOperatingMode(conn, &mode);
+
+    if (enabled && mode == CGSGlobalHotKeyDisable) {
+      s_CGSSetGlobalHotKeyOperatingMode(conn, CGSGlobalHotKeyEnable);
+    }
+    else if (!enabled && mode == CGSGlobalHotKeyEnable) {
+      s_CGSSetGlobalHotKeyOperatingMode(conn, CGSGlobalHotKeyDisable);
+    }
+  }
+}
+
+bool OSXScreen::getGlobalHotKeysEnabled()
+{
+  CGSGlobalHotKeyOperatingMode mode;
+  if (isGlobalHotKeyOperatingModeAvailable()) {
+    CGSConnection conn = s__CGSDefaultConnection();
+    s_CGSGetGlobalHotKeyOperatingMode(conn, &mode);
+  }
+  else {
+    mode = CGSGlobalHotKeyEnable;
+  }
+  return (mode == CGSGlobalHotKeyEnable);
+}
+
+#endif
 
 //
 // OSXScreen::HotKeyItem
@@ -1552,7 +1668,7 @@ OSXScreen::handleCGInputEventSecondary(CGEventTapProxy proxy, CGEventType type, 
     CGPoint pos = CGEventGetLocation(event);
     if (pos.x != screen->m_xCenter || pos.y != screen->m_yCenter) {
 
-      LOG_DEBUG("show cursor on secondary, type=%d pos=%.0f,%.0f", type, pos.x, pos.y);
+      LOG_DEBUG("show cursor on secondary, type=%d pos=%d,%d", type, pos.x, pos.y);
       screen->showCursor();
     }
   }
@@ -1657,9 +1773,9 @@ bool OSXScreen::MouseButtonState::test(uint32_t button) const
 int8_t OSXScreen::MouseButtonState::getFirstButtonDown() const
 {
   if (m_buttons.any()) {
-    for (size_t button = 0; button < m_buttons.size(); button++) {
+    for (unsigned short button = 0; button < m_buttons.size(); button++) {
       if (m_buttons.test(button)) {
-        return static_cast<int8_t>(button);
+        return button;
       }
     }
   }
@@ -1691,7 +1807,7 @@ void OSXScreen::waitForCarbonLoop() const
     return;
   }
 
-  Lock lock(m_carbonLoopMutex.get());
+  Lock lock(m_carbonLoopMutex);
 
   LOG_DEBUG("waiting for carbon loop");
 

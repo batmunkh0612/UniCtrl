@@ -23,7 +23,6 @@ private Q_SLOTS:
   void unMarshalText();
   void unMarshalLongerText();
   void unMarshalTextAndHtml();
-  void unMarshalHighFormatId_ignored();
   void equalClipboards();
 
 private:

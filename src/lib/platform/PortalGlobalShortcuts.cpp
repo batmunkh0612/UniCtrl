@@ -24,7 +24,7 @@ PortalGlobalShortcuts::PortalGlobalShortcuts(EiScreen *screen, IEventQueue *even
   m_glibMainLoop = g_main_loop_new(nullptr, true);
 
   auto tMethodJob = new TMethodJob<PortalGlobalShortcuts>(this, &PortalGlobalShortcuts::glibThread);
-  m_glibThread = std::make_unique<Thread>(tMethodJob);
+  m_glibThread = new Thread(tMethodJob);
 }
 
 PortalGlobalShortcuts::~PortalGlobalShortcuts()
@@ -48,7 +48,8 @@ PortalGlobalShortcuts::~PortalGlobalShortcuts()
   if (m_glibThread) {
     m_glibThread->cancel();
     m_glibThread->wait();
-    m_glibThread.reset();
+    delete m_glibThread;
+    m_glibThread = nullptr;
   }
 
   if (m_glibMainLoop) {

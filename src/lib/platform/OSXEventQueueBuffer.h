@@ -21,9 +21,7 @@ class IEventQueue;
 class OSXEventQueueBuffer : public IEventQueueBuffer
 {
 public:
-  explicit OSXEventQueueBuffer(IEventQueue *)
-  {
-  }
+  OSXEventQueueBuffer(IEventQueue *eventQueue);
   ~OSXEventQueueBuffer() override = default;
 
   // IEventQueueBuffer overrides
@@ -34,6 +32,8 @@ public:
   bool isEmpty() const override;
 
 private:
+  IEventQueue *m_eventQueue;
+
   mutable std::mutex m_mutex;
   std::condition_variable m_cond;
   std::queue<uint32_t> m_dataQueue;

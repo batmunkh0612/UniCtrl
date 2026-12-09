@@ -15,9 +15,9 @@
 #include "common/ExitCodes.h"
 #include "common/PlatformInfo.h"
 #include "common/Settings.h"
-#include "common/StatusSink.h"
 #include "deskflow/Screen.h"
 #include "deskflow/ScreenException.h"
+#include "deskflow/ipc/CoreIpc.h"
 #include "net/NetworkAddress.h"
 #include "net/SocketException.h"
 #include "net/SocketMultiplexer.h"
@@ -134,7 +134,6 @@ deskflow::Screen *ClientApp::createScreen()
 deskflow::Screen *ClientApp::openClientScreen()
 {
   deskflow::Screen *screen = createScreen();
-  screen->setEnterLeaveHandler(&App::runScreenCommand);
   getEvents()->addHandler(EventTypes::ScreenError, screen->getEventTarget(), [this](const auto &) {
     handleScreenError();
   });
@@ -162,7 +161,7 @@ void ClientApp::handleClientRestart(const Event &, EventQueueTimer *timer)
 void ClientApp::scheduleClientRestart(double retryTime)
 {
   LOG_DEBUG("retry in %.0f seconds", retryTime);
-  deskflow::reportStatus("retryIn", QString::number(retryTime, 'f', 0));
+  ipcSendToClient("retryIn", QString::number(retryTime, 'f', 0));
   // install a timer and handler to retry later
   EventQueueTimer *timer = getEvents()->newOneShotTimer(retryTime, nullptr);
   getEvents()->addHandler(EventTypes::Timer, timer, [this, timer](const auto &e) { handleClientRestart(e, timer); });
@@ -171,7 +170,7 @@ void ClientApp::scheduleClientRestart(double retryTime)
 void ClientApp::handleClientConnected()
 {
   LOG_DEBUG("connected to server");
-  deskflow::reportConnectionState(deskflow::core::ConnectionState::Connected);
+  ipcSendConnectionState(deskflow::core::ConnectionState::Connected);
   // Reset server index on successful connection
   m_currentServerIndex = 0;
   m_lastServerAddressIndex = 0;
@@ -181,7 +180,7 @@ void ClientApp::handleClientFailed(const Event &e)
 {
   if ((++m_lastServerAddressIndex) < m_client->getLastResolvedAddressesCount()) {
     // Try next resolved address for current hostname
-    const auto *info = static_cast<const Client::FailInfo *>(e.getDataObject());
+    std::unique_ptr<Client::FailInfo> info(static_cast<Client::FailInfo *>(e.getData()));
 
     LOG_WARN("failed to connect to server=%s, trying next resolved address", qPrintable(info->m_what));
     if (!m_suspended) {
@@ -196,7 +195,7 @@ void ClientApp::handleClientFailed(const Event &e)
       // We've cycled through all servers, treat as refused
       handleClientRefused(e);
     } else {
-      const auto *info = static_cast<const Client::FailInfo *>(e.getDataObject());
+      std::unique_ptr<Client::FailInfo> info(static_cast<Client::FailInfo *>(e.getData()));
       LOG_WARN("failed to connect to server=%s, trying next server in list", qPrintable(info->m_what));
       if (!m_suspended) {
         scheduleClientRestart(retryTime());
@@ -207,7 +206,7 @@ void ClientApp::handleClientFailed(const Event &e)
 
 void ClientApp::handleClientRefused(const Event &e)
 {
-  const auto *info = static_cast<const Client::FailInfo *>(e.getDataObject());
+  std::unique_ptr<Client::FailInfo> info(static_cast<Client::FailInfo *>(e.getData()));
 
   if (!info->m_retry) {
     LOG_ERR("failed to connect to server: %s", qPrintable(info->m_what));
@@ -225,7 +224,7 @@ void ClientApp::handleClientDisconnected()
 {
   m_retryCount = 0;
   LOG_DEBUG("disconnected from server");
-  deskflow::reportConnectionState(deskflow::core::ConnectionState::Disconnected);
+  ipcSendConnectionState(deskflow::core::ConnectionState::Disconnected);
   if (!m_suspended) {
     scheduleClientRestart(retryTime());
   }
@@ -345,9 +344,17 @@ int ClientApp::start()
   return mainLoop();
 }
 
-int ClientApp::runInner(const StartupFunc &startup)
+int ClientApp::runInner(StartupFunc startup)
 {
-  return startup();
+  int result;
+  try {
+    // run
+    result = startup();
+  } catch (...) {
+    throw;
+  }
+
+  return result;
 }
 
 NetworkAddress &ClientApp::getCurrentServerAddress()
@@ -362,7 +369,7 @@ void ClientApp::tryNextServer()
 {
   if (m_serverAddresses.size() > 1) {
     m_currentServerIndex = (m_currentServerIndex + 1) % m_serverAddresses.size();
-    LOG_DEBUG("switching to server %zu of %lld", m_currentServerIndex + 1, m_serverAddresses.size());
+    LOG_DEBUG("switching to server %zu of %zu", m_currentServerIndex + 1, m_serverAddresses.size());
   }
 }
 

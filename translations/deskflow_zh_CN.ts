@@ -5,7 +5,7 @@
     <name>AboutDialog</name>
     <message>
         <source>About Deskflow</source>
-        <translation type="vanished">关于 Deskflow</translation>
+        <translation>关于 Deskflow</translation>
     </message>
     <message>
         <source>&lt;!DOCTYPE HTML PUBLIC &quot;-//W3C//DTD HTML 4.0//EN&quot; &quot;http://www.w3.org/TR/REC-html40/strict.dtd&quot;&gt;
@@ -33,7 +33,7 @@ p, li { white-space: pre-wrap; }
 p, li { white-space: pre-wrap; }
 &lt;/style&gt;&lt;/head&gt;&lt;body style=&quot; font-family:&apos;Ubuntu&apos;; font-size:10pt; font-weight:400; font-style:normal;&quot;&gt;
 &lt;p style=&quot; margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;&quot;&gt;&lt;a href=&quot;https://github.com/deskflow/deskflow/graphs/contributors&quot;&gt;&lt;span style=&quot; text-decoration: underline; color:#508ed8;&quot;&gt;Code Contributors&lt;/span&gt;&lt;/a&gt;&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
-        <translation type="vanished">&lt;!DOCTYPE HTML PUBLIC &quot;-//W3C//DTD HTML 4.0//EN&quot; &quot;http://www.w3.org/TR/REC-html40/strict.dtd&quot;&gt;
+        <translation>&lt;!DOCTYPE HTML PUBLIC &quot;-//W3C//DTD HTML 4.0//EN&quot; &quot;http://www.w3.org/TR/REC-html40/strict.dtd&quot;&gt;
 &lt;html&gt;&lt;head&gt;&lt;meta name=&quot;qrichtext&quot; content=&quot;1&quot; /&gt;&lt;style type=&quot;text/css&quot;&gt;
 p, li { white-space: pre-wrap; }
 &lt;/style&gt;&lt;/head&gt;&lt;body style=&quot; font-family:&apos;Ubuntu&apos;; font-size:10pt; font-weight:400; font-style:normal;&quot;&gt;
@@ -50,18 +50,6 @@ p, li { white-space: pre-wrap; }
     <message>
         <source>&amp;Close</source>
         <translation>关闭(&amp;C)</translation>
-    </message>
-    <message>
-        <source>About UniCtrl</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>&lt;!DOCTYPE HTML PUBLIC &quot;-//W3C//DTD HTML 4.0//EN&quot; &quot;http://www.w3.org/TR/REC-html40/strict.dtd&quot;&gt;
-&lt;html&gt;&lt;head&gt;&lt;meta name=&quot;qrichtext&quot; content=&quot;1&quot; /&gt;&lt;style type=&quot;text/css&quot;&gt;
-p, li { white-space: pre-wrap; }
-&lt;/style&gt;&lt;/head&gt;&lt;body style=&quot; font-family:&apos;Ubuntu&apos;; font-size:10pt; font-weight:400; font-style:normal;&quot;&gt;
-&lt;p style=&quot; margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;&quot;&gt;&lt;a href=&quot;https://github.com/batmunkh0612&quot;&gt;&lt;span style=&quot; text-decoration: underline; color:#508ed8;&quot;&gt;UniCtrl&lt;/span&gt;&lt;/a&gt;&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
-        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>
@@ -278,177 +266,6 @@ Do you want to connect to the server?
     </message>
 </context>
 <context>
-    <name>HostJoinWidget</name>
-    <message>
-        <source>No computers have joined yet</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Paired</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Joining needs the code shown on the host</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Joined before, no code needed</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Looking for computers that are hosting…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Your name:</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Change the name other computers see</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Edit your name</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Advanced</source>
-        <translation type="unfinished">高级</translation>
-    </message>
-    <message>
-        <source>Set up the server or client yourself</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Host</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Share this keyboard and mouse</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Join</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Use another computer&apos;s keyboard and mouse</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>A manual (advanced) session is running.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Open Advanced view</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Hosting as %1</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Stop hosting</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Computers join with your password.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Code to join:</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Change password…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>New code</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Joined computers</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Arrange screens…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Nearby hosts</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Computers on this network that chose Host.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Back</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Connected to %1</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Use the keyboard and mouse of %1 to control this computer.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Leave</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Joining %1…</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Waiting for the host.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Cancel</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Change password</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message numerus="yes">
-        <source>Computers that join will need this password instead of a code. It needs at least %n characters.</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-        </translation>
-    </message>
-    <message>
-        <source>Password:</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Password again:</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message numerus="yes">
-        <source>A password needs at least %n characters.</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-        </translation>
-    </message>
-    <message>
-        <source>The two passwords are not the same.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Join %1</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Enter the code shown on the host, or its password:</source>
-        <translation type="unfinished"></translation>
-    </message>
-</context>
-<context>
     <name>HotkeyDialog</name>
     <message>
         <source>Hotkey</source>
@@ -557,7 +374,7 @@ Do you want to connect to the server?
     </message>
     <message>
         <source>invalid certificate, generating a new one</source>
-        <translation type="obsolete">证书无效，正在生成新证书</translation>
+        <translation type="unfinished">证书无效，正在生成新证书</translation>
     </message>
     <message>
         <source>Address missing</source>
@@ -632,14 +449,6 @@ Do you want to connect to the server?
 A bound IP is now invalid, you may need to restart the server.</source>
         <translation type="unfinished">
 绑定的IP地址现在无效，您可能需要重启服务器。</translation>
-    </message>
-    <message>
-        <source>%1 joined</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>%1 joined, but could not be added to the screen layout. Add it under Arrange screens.</source>
-        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>&amp;File</source>
@@ -774,14 +583,6 @@ Additionally, check you are able to %1 the server config file: %2</source>
     </message>
     <message>
         <source>&lt;p&gt;Keyboard layout support requires matching layouts on all computers. The following layouts from the other computer are not installed on this computer:&lt;/p&gt;&lt;p&gt;&lt;b&gt;%1&lt;/b&gt;&lt;/p&gt;&lt;p&gt;Please install them to enable support for these layouts.&lt;/p&gt;</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Show the simple Host and Join view</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Simple</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -1250,7 +1051,7 @@ Additionally, check you are able to %1 the server config file: %2</source>
     </message>
     <message>
         <source>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Enables compatibility with programs that use either the Synergy or Barrier protocols:&lt;/p&gt;&lt;ul style=&quot;margin-top: 0px; margin-bottom: 0px; margin-left: 0px; margin-right: 0px; -qt-list-indent: 1;&quot;&gt;&lt;li style=&quot; margin-top:12px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;&quot;&gt;Synergy 3 uses the Synergy protocol.&lt;/li&gt;&lt;li style=&quot; margin-top:0px; margin-bottom:12px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;&quot;&gt;Barrier, Input-Leap and Synergy 1 uses the Barrier protocol.&lt;/li&gt;&lt;/ul&gt;&lt;p&gt;A Deskflow client will automatically use either the Synergy or Barrier protocol depending on the server protocol.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
-        <translation type="vanished">&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;启用与使用 Synergy 或 Barrier 协议的程序的兼容性：&lt;/p&gt;&lt;ul style=&quot;margin-top: 0px; margin-bottom: 0px; margin-left: 0px; margin-right: 0px; -qt-list-indent: 1;&quot;&gt;&lt;li style=&quot; margin-top:12px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;&quot;&gt;Synergy 3 使用 Synergy 协议。&lt;/li&gt;&lt;li style=&quot; margin-top:0px; margin-bottom:12px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;&quot;&gt;Barrier, Input-Leap 和 Synergy 1 使用 Barrier 协议。&lt;/li&gt;&lt;/ul&gt;&lt;p&gt;Deskflow 客户端将根据服务器协议自动使用 Synergy 或 Barrier 协议。&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</translation>
+        <translation>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;启用与使用 Synergy 或 Barrier 协议的程序的兼容性：&lt;/p&gt;&lt;ul style=&quot;margin-top: 0px; margin-bottom: 0px; margin-left: 0px; margin-right: 0px; -qt-list-indent: 1;&quot;&gt;&lt;li style=&quot; margin-top:12px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;&quot;&gt;Synergy 3 使用 Synergy 协议。&lt;/li&gt;&lt;li style=&quot; margin-top:0px; margin-bottom:12px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;&quot;&gt;Barrier, Input-Leap 和 Synergy 1 使用 Barrier 协议。&lt;/li&gt;&lt;/ul&gt;&lt;p&gt;Deskflow 客户端将根据服务器协议自动使用 Synergy 或 Barrier 协议。&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</translation>
     </message>
     <message>
         <source>Network protocol</source>
@@ -1296,10 +1097,6 @@ Enabling this setting will disable the server config GUI.</source>
     <message>
         <source>Enable lock to computer at startup</source>
         <translation type="unfinished">启动时启用锁定到计算机</translation>
-    </message>
-    <message>
-        <source>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Enables compatibility with programs that use either the Synergy or Barrier protocols:&lt;/p&gt;&lt;ul style=&quot;margin-top: 0px; margin-bottom: 0px; margin-left: 0px; margin-right: 0px; -qt-list-indent: 1;&quot;&gt;&lt;li style=&quot; margin-top:12px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;&quot;&gt;Synergy 3 uses the Synergy protocol.&lt;/li&gt;&lt;li style=&quot; margin-top:0px; margin-bottom:12px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;&quot;&gt;Barrier, Input-Leap and Synergy 1 uses the Barrier protocol.&lt;/li&gt;&lt;/ul&gt;&lt;p&gt;A UniCtrl client will automatically use either the Synergy or Barrier protocol depending on the server protocol.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
-        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>
@@ -1594,121 +1391,6 @@ Enabling this setting will disable the server config GUI.</source>
     <message>
         <source>Encryption Disabled</source>
         <translation>加密已禁用</translation>
-    </message>
-</context>
-<context>
-    <name>deskflow::gui::lan::LanSession</name>
-    <message>
-        <source>A computer at %1 entered a wrong code.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message numerus="yes">
-        <source>A password needs at least %n characters.</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <source>Too many wrong codes. Joining is paused for %n second(s).</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-        </translation>
-    </message>
-    <message>
-        <source>Computers can&apos;t join: port %1 is in use. Is another copy of this app hosting?</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Too many wrong codes — a new code was generated.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Encryption stays on while this computer hosts, so that only computers that joined can connect.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Could not create or read the certificate that identifies this computer.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>The name of this computer can only use letters, numbers, - and _ to host or join. Change it under Advanced.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>A new certificate was created for this computer, so the computers that joined before have to join again.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Could not save the certificate of %1, so it can&apos;t join.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>%1 computers have joined. Nobody else can join until you choose New code.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Could not listen for hosts on this network.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>That computer is not nearby any more.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>This computer has to join with a code first.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Host not found on the network</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>What this computer saved of %1 is not valid. Join again with its code.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Could not save the certificate of %1.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>This host&apos;s identity changed. Join again with its code.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Wrong code. Check the code shown on %1.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>%1 is not accepting codes for a minute, because too many wrong ones were entered.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Could not reach %1. Both computers need to be on the same network, and a firewall must allow this app.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>%1 did not answer.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Could not join %1: its answer was not valid, or it has the same computer name as this one.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Could not connect to %1. Join it again with its code.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Could not connect to %1. Both computers need to be on the same network, and a firewall must allow this app.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Hosting ended because the server stopped. The log shows why.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Joining ended because the client stopped. The log shows why.</source>
-        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>

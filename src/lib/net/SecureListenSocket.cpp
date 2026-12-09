@@ -9,7 +9,7 @@
 
 #include "SecureSocket.h"
 #include "arch/Arch.h"
-#include "base/Log.h"
+#include "arch/ArchException.h"
 #include "common/Settings.h"
 #include "net/SocketMultiplexer.h"
 
@@ -32,27 +32,30 @@ std::unique_ptr<IDataSocket> SecureListenSocket::accept()
 {
   std::unique_ptr<SecureSocket> secureSocket;
   try {
-    std::string peer;
-    if (auto accepted = acceptPeer(peer); accepted != nullptr) {
-      try {
-        secureSocket = std::make_unique<SecureSocket>(events(), socketMultiplexer(), accepted, m_securityLevel);
-      } catch (...) {
-        ARCH->closeSocket(accepted);
-        throw;
-      }
-      secureSocket->setPeerAddress(peer);
-      secureSocket->initSsl(true);
-      // default location of the TLS cert file in users dir
-      if (secureSocket->loadCertificate(Settings::value(Settings::Security::Certificate).toString())) {
-        secureSocket->secureAccept();
-      } else {
-        secureSocket.reset();
-      }
+    secureSocket = std::make_unique<SecureSocket>(
+        events(), socketMultiplexer(), ARCH->acceptSocket(socket(), nullptr), m_securityLevel
+    );
+    secureSocket->initSsl(true);
+
+    setListeningJob();
+
+    // default location of the TLS cert file in users dir
+    if (!secureSocket->loadCertificate(Settings::value(Settings::Security::Certificate).toString())) {
+      return nullptr;
     }
-  } catch (const std::exception &e) {
-    LOG_WARN("failed to accept secure connection: %s", e.what());
-    secureSocket.reset();
+
+    secureSocket->secureAccept();
+
+    return secureSocket;
+  } catch (ArchNetworkException &) {
+    if (secureSocket) {
+      setListeningJob();
+    }
+    return nullptr;
+  } catch (std::exception &ex) {
+    if (secureSocket) {
+      setListeningJob();
+    }
+    throw ex;
   }
-  setListeningJob();
-  return secureSocket;
 }

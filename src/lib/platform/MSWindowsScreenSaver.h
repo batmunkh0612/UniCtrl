@@ -53,8 +53,10 @@ private:
   static BOOL CALLBACK killScreenSaverFunc(HWND hwnd, LPARAM lParam);
 
   void watchDesktop();
+  void watchProcess(HANDLE process);
   void unwatchProcess();
   void watchDesktopThread(const void *);
+  void watchProcessThread(const void *);
 
   void setSecure(bool secure, bool saveSecureAsInt);
   bool isSecure(bool *wasSecureAnInt) const;
@@ -64,6 +66,7 @@ private:
   bool m_wasSecure = false;
   bool m_wasSecureAnInt = false;
 
+  HANDLE m_process = nullptr;
   Thread *m_watch = nullptr;
   DWORD m_threadID = 0;
   UINT m_msg = 0;

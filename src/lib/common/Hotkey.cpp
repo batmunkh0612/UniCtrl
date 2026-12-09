@@ -71,7 +71,7 @@ bool Hotkey::operator==(const Hotkey &hk) const
 QTextStream &operator<<(QTextStream &outStream, const Hotkey &hotkey)
 {
   // Don't write a config if there is no actions
-  if (hotkey.actions().empty())
+  if (hotkey.actions().size() == 0)
     return outStream;
 
   QString outText = QStringLiteral("\t%1 = ").arg(hotkey.text());

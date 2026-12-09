@@ -8,8 +8,6 @@
 
 #include <QDialog>
 
-#include <memory>
-
 class SettingsDialogButtonBox;
 
 namespace Ui {
@@ -76,6 +74,6 @@ private:
    */
   void save();
 
-  std::unique_ptr<Ui::ClientConfigDialog> ui;
+  Ui::ClientConfigDialog *ui = nullptr;
   SettingsDialogButtonBox *m_buttonBox = nullptr;
 };

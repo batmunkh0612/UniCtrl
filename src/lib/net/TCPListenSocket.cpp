@@ -99,36 +99,20 @@ std::unique_ptr<IDataSocket> TCPListenSocket::accept()
 {
   std::unique_ptr<IDataSocket> socket;
   try {
-    std::string peer;
-    if (auto accepted = acceptPeer(peer); accepted != nullptr) {
-      std::unique_ptr<TCPSocket> tcpSocket;
-      try {
-        tcpSocket = std::make_unique<TCPSocket>(m_events, m_socketMultiplexer, accepted);
-      } catch (...) {
-        ARCH->closeSocket(accepted);
-        throw;
-      }
-      tcpSocket->setPeerAddress(peer);
-      tcpSocket->refreshJob();
-      socket = std::move(tcpSocket);
+    socket = std::make_unique<TCPSocket>(m_events, m_socketMultiplexer, ARCH->acceptSocket(m_socket, nullptr));
+    setListeningJob();
+    return socket;
+  } catch (ArchNetworkException &) {
+    if (socket) {
+      setListeningJob();
     }
-  } catch (const std::exception &e) {
-    LOG_WARN("failed to accept connection: %s", e.what());
+    return nullptr;
+  } catch (std::exception &ex) {
+    if (socket) {
+      setListeningJob();
+    }
+    throw ex;
   }
-  // serviceListening() dropped the job, so a missed re-arm would stop the server accepting forever
-  setListeningJob();
-  return socket;
-}
-
-ArchSocket TCPListenSocket::acceptPeer(std::string &peer) const
-{
-  ArchNetAddress address = nullptr;
-  ArchSocket accepted = ARCH->acceptSocket(m_socket, &address);
-  if (address != nullptr) {
-    peer = ARCH->addrToString(address);
-    ARCH->closeAddr(address);
-  }
-  return accepted;
 }
 
 void TCPListenSocket::setListeningJob()
@@ -142,9 +126,7 @@ void TCPListenSocket::setListeningJob()
 ISocketMultiplexerJob *TCPListenSocket::serviceListening(ISocketMultiplexerJob *job, bool read, bool, bool error)
 {
   if (error) {
-    // this runs on the multiplexer thread, which holds its job list, so close() would deadlock
-    LOG_ERR("listening socket failed");
-    m_events->addEvent(Event(EventTypes::ListenSocketError, this));
+    close();
     return nullptr;
   }
   if (read) {

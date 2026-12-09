@@ -12,7 +12,6 @@
 
 #include <glib.h>
 #include <libportal/portal.h>
-#include <memory>
 
 #include <QByteArray>
 
@@ -56,7 +55,7 @@ private:
   EiScreen *m_screen;
   IEventQueue *m_events;
 
-  std::unique_ptr<Thread> m_glibThread;
+  Thread *m_glibThread;
   GMainLoop *m_glibMainLoop = nullptr;
 
   XdpPortal *m_portal = nullptr;

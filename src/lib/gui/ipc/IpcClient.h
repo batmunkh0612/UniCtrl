@@ -42,7 +42,6 @@ Q_SIGNALS:
   void versionMismatch();
 
 private Q_SLOTS:
-  void handleConnected();
   void handleDisconnected();
   void handleErrorOccurred();
   void handleReadyRead();
@@ -54,19 +53,11 @@ protected:
     Q_UNUSED(parts)
   }
 
-  // Checked once connected, before anything is sent.
-  virtual bool isServerTrusted(const QLocalSocket &socket) const
-  {
-    Q_UNUSED(socket)
-    return true;
-  }
-
   void sendMessage(const QString &message);
 
 private:
   void attemptConnection();
-  //! @return false when the connection was refused.
-  bool handleHandshakeMessage(const QStringList &parts);
+  void handleHandshakeMessage(const QStringList &parts);
 
   QLocalSocket *m_socket;
   State m_state{State::Unconnected};

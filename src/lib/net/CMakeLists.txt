@@ -37,8 +37,6 @@ add_library(net STATIC
   SocketMultiplexer.h
   SecureUtils.cpp
   SecureUtils.h
-  Spake2.cpp
-  Spake2.h
   SslLogger.cpp
   SslLogger.h
   TCPListenSocket.cpp
@@ -50,12 +48,15 @@ add_library(net STATIC
   TSocketMultiplexerMethodJob.h
 )
 
-target_link_libraries(net PUBLIC io OpenSSL::SSL OpenSSL::Crypto Qt6::Network)
+target_link_libraries(
+  net
+  PUBLIC OpenSSL::SSL OpenSSL::Crypto Qt6::Network common
+  PRIVATE mt io)
 
 if(WIN32)
   target_link_libraries(
     net
     PUBLIC OpenSSL::applink
-    PRIVATE Advapi32 Crypt32 ws2_32
+    PRIVATE Crypt32 ws2_32
   )
 endif()

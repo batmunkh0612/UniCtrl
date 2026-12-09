@@ -7,7 +7,6 @@
 
 #pragma once
 
-#include "base/Event.h"
 #include "io/IStream.h"
 #include "net/ISocket.h"
 
@@ -21,7 +20,7 @@ represent a full-duplex data stream.
 class IDataSocket : public ISocket, public deskflow::IStream
 {
 public:
-  class ConnectionFailedInfo : public EventData
+  class ConnectionFailedInfo
   {
   public:
     explicit ConnectionFailedInfo(const char *what) : m_what(what)
@@ -55,18 +54,4 @@ public:
   void *getEventTarget() const override;
 
   virtual bool isFatal() const = 0;
-
-  //! The remote address of an accepted socket, empty when unknown
-  const std::string &getPeerAddress() const
-  {
-    return m_peerAddress;
-  }
-
-  void setPeerAddress(const std::string &address)
-  {
-    m_peerAddress = address;
-  }
-
-private:
-  std::string m_peerAddress;
 };

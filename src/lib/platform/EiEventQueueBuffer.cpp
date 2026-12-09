@@ -24,7 +24,7 @@ EiEventQueueBuffer::EiEventQueueBuffer(ei *ei, IEventQueue *events) : m_ei{ei_re
 {
   // We need a pipe to signal ourselves when addEvent() is called
   int pipefd[2];
-  [[maybe_unused]] int result = pipe2(pipefd, O_NONBLOCK);
+  int result = pipe2(pipefd, O_NONBLOCK);
   assert(result == 0);
 
   m_pipeRead = pipefd[0];
@@ -77,7 +77,7 @@ void EiEventQueueBuffer::waitForEvent(double msTimeout)
       while ((result = read(m_pipeRead, buf, sizeof(buf)) > 0)) {
         total += result;
       }
-      LOG_VERBOSE("event queue read result: %zd (total drained: %zd)", result, total);
+      LOG_VERBOSE("event queue read result: %d (total drained: %zd)", result, total);
     }
   }
   Thread::testCancel();
@@ -120,7 +120,7 @@ bool EiEventQueueBuffer::addEvent(uint32_t dataID)
 
   // tickle the pipe so our read thread wakes up
   auto result = write(m_pipeWrite, "!", 1);
-  LOG_VERBOSE("event queue write result: %zd", result);
+  LOG_VERBOSE("event queue write result: %d", result);
 
   return true;
 }

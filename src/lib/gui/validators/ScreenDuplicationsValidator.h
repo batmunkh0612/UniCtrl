@@ -15,10 +15,10 @@ namespace validators {
 class ScreenDuplicationsValidator : public IStringValidator
 {
   const QString m_defaultName;
-  const ScreenList *m_screenList = nullptr;
+  const ScreenList *m_pScreenList = nullptr;
 
 public:
-  ScreenDuplicationsValidator(const QString &message, const QString &defaultName, const ScreenList *screens);
+  ScreenDuplicationsValidator(const QString &message, const QString &defaultName, const ScreenList *pScreens);
   bool validate(const QString &input) const override;
 };
 

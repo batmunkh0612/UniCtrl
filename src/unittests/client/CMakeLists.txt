@@ -8,15 +8,7 @@ endif()
 create_test(
   NAME ServerProxyTests
   DEPENDS client
-  LIBS ${extra_libs}
+  LIBS arch base io mt net platform server app ${extra_libs}
   SOURCE ServerProxyTests.cpp
-  WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/client"
-)
-
-create_test(
-  NAME ClientTests
-  DEPENDS client
-  LIBS ${extra_libs}
-  SOURCE ClientTests.cpp
   WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/client"
 )

@@ -9,28 +9,14 @@
 #include "LogLevel.h"
 #include "NetworkProtocol.h"
 #include "UrlConstants.h"
-#include "common/FileTrust.h"
 #include "common/KeyboardModifier.h"
 
 #include <QCoreApplication>
 #include <QFile>
 #include <QFileSystemWatcher>
-#include <QMutexLocker>
 #include <QRect>
 #include <QRegularExpression>
 #include <QStandardPaths>
-#include <QUuid>
-
-namespace {
-// The core thread and glib callback threads use Settings alongside the Qt main thread; a QSettings instance is
-// only reentrant, and setSettingsFile() swaps it, so every access to the instances goes through this lock.
-// Recursive because value() and defaultValue() call back into other locked accessors.
-QRecursiveMutex &settingsMutex()
-{
-  static QRecursiveMutex mutex;
-  return mutex;
-}
-} // namespace
 
 Settings *Settings::instance()
 {
@@ -40,7 +26,6 @@ Settings *Settings::instance()
 
 void Settings::setSettingsFile(const QString &settingsFile)
 {
-  QMutexLocker locker(&settingsMutex());
   if (Settings::settingsFile() == settingsFile) {
     qDebug("settings file already set, skipping");
     return;
@@ -64,7 +49,6 @@ void Settings::setSettingsFile(const QString &settingsFile)
 
 void Settings::setStateFile(const QString &stateFile)
 {
-  QMutexLocker locker(&settingsMutex());
   if (instance()->m_stateSettings->fileName() == stateFile) {
     qDebug("state file already set, skipping");
     return;
@@ -79,7 +63,6 @@ void Settings::setStateFile(const QString &stateFile)
 
 void Settings::clearState()
 {
-  QMutexLocker locker(&settingsMutex());
   instance()->m_stateSettings->clear();
   instance()->m_stateSettings->sync();
 }
@@ -98,7 +81,7 @@ Settings::Settings(QObject *parent) : QObject(parent), m_settingsWatcher{new QFi
 #endif
   else if (QFile(UserSettingFile).exists())
     fileToLoad = UserSettingFile;
-  else if (QFile(SystemSettingFile).exists() && deskflow::filetrust::isAdminProtected(SystemSettingFile))
+  else if (QFile(SystemSettingFile).exists())
     fileToLoad = SystemSettingFile;
   else
     fileToLoad = UserSettingFile;
@@ -142,15 +125,6 @@ void Settings::upgradeSettings()
       m_settings->setValue(newKey, m_settings->value(oldKey));
     }
   }
-
-#ifdef Q_OS_WIN
-  // A user's certificate used to default to ProgramData, where every user could read and replace it; they now get their
-  // own. For machine-wide settings it is still the default, so an admin's deployed file is not rewritten.
-  if (const auto legacyCertificate = QStringLiteral("%1/tls/%2.pem").arg(SystemDir, kAppId);
-      QFileInfo(m_settings->fileName()).absolutePath().compare(SystemDir, Qt::CaseInsensitive) != 0 &&
-      m_settings->value(Security::Certificate).toString().compare(legacyCertificate, Qt::CaseInsensitive) == 0)
-    m_settings->remove(Security::Certificate);
-#endif
 }
 
 void Settings::cleanSettings()
@@ -207,19 +181,6 @@ QString Settings::cleanComputerName(const QString &name)
   return cleanName;
 }
 
-QString Settings::cleanDisplayName(const QString &name)
-{
-  static const auto controls = QRegularExpression(QStringLiteral("\\p{Cc}"));
-  auto cleanName = QString(name).replace(controls, QStringLiteral(" ")).simplified();
-  if (cleanName.length() > MaxDisplayNameLength) {
-    cleanName.truncate(MaxDisplayNameLength);
-    if (cleanName.back().isHighSurrogate())
-      cleanName.chop(1);
-    cleanName = cleanName.trimmed();
-  }
-  return cleanName;
-}
-
 void Settings::checkIfSettingsWritableChange()
 {
   if (!instance()->m_settingsWatcher->files().contains(Settings::settingsFile()))
@@ -270,9 +231,6 @@ QVariant Settings::defaultValue(const QString &key)
   if (key == Core::Port)
     return 24800;
 
-  if (key == Core::DisplayName)
-    return value(Core::ComputerName);
-
   if (key == Core::ProcessMode) {
 #ifdef Q_OS_WIN
     if (!Settings::isPortableMode())
@@ -281,14 +239,8 @@ QVariant Settings::defaultValue(const QString &key)
     return Settings::ProcessMode::Desktop;
   }
 
-  if (key == Daemon::LogFile) {
-#ifdef Q_OS_WIN
-    // Written by the SYSTEM daemon and read by the GUI, so it stays in the admin-owned machine-wide folder.
-    if (!Settings::isPortableMode())
-      return QStringLiteral("%1/%2-daemon.log").arg(SystemDir, kAppId);
-#endif
+  if (key == Daemon::LogFile)
     return QStringLiteral("%1/%2-daemon.log").arg(Settings::settingsPath(), kAppId);
-  }
 
   if (key == Client::YScrollScale || key == Client::XScrollScale)
     return 1.0;
@@ -330,7 +282,6 @@ void Settings::save(bool emitSaving)
     qWarning().noquote() << "settings not saved, file is read-only:" << Settings::settingsFile();
   if (emitSaving)
     Q_EMIT instance()->serverSettingsChanged();
-  QMutexLocker locker(&settingsMutex());
   instance()->m_settings->sync();
   instance()->m_stateSettings->sync();
 }
@@ -354,7 +305,6 @@ bool Settings::isServerConfigFileReadable()
 
 bool Settings::isWritable()
 {
-  QMutexLocker locker(&settingsMutex());
   return instance()->m_settings->isWritable();
 }
 
@@ -366,14 +316,16 @@ bool Settings::isPortableMode()
 
 QString Settings::settingsFile()
 {
-  QMutexLocker locker(&settingsMutex());
   return QFileInfo(instance()->m_settings->fileName()).absoluteFilePath();
 }
 
 QString Settings::settingsPath()
 {
-  // Never depends on who asks: the GUI and a SYSTEM core started with the same file must find the same files.
-  QMutexLocker locker(&settingsMutex());
+#ifdef Q_OS_WIN
+  if (!isPortableMode())
+    return SystemDir;
+#endif
+
   return QFileInfo(instance()->m_settings->fileName()).absolutePath();
 }
 
@@ -399,7 +351,6 @@ QString Settings::logLevelText()
 
 void Settings::setValue(const QString &key, const QVariant &value)
 {
-  QMutexLocker locker(&settingsMutex());
   const bool useState = Settings::m_stateKeys.contains(key) && !instance()->isPortableMode();
   auto settings = useState ? instance()->m_stateSettings : instance()->m_settings;
 
@@ -408,26 +359,29 @@ void Settings::setValue(const QString &key, const QVariant &value)
 
   if (!value.isValid())
     settings->remove(key);
-  else if (key == Settings::Core::ComputerName)
-    settings->setValue(key, cleanComputerName(value.toString()));
-  else if (key != Settings::Core::DisplayName)
-    settings->setValue(key, value);
-  else if (const auto name = cleanDisplayName(value.toString()); !name.isEmpty())
-    settings->setValue(key, name);
-  else
-    settings->remove(key); // falls back to the computer name
+  else {
+    if (key == Settings::Core::ComputerName)
+      settings->setValue(key, cleanComputerName(value.toString()));
+    else
+      settings->setValue(key, value);
+  }
 
   settings->sync();
-  locker.unlock();
   Q_EMIT instance()->settingsChanged(key);
 }
 
 QVariant Settings::value(const QString &key)
 {
-  QMutexLocker locker(&settingsMutex());
   const bool useState = Settings::m_stateKeys.contains(key) && !instance()->isPortableMode();
   auto settings = useState ? instance()->m_stateSettings : instance()->m_settings;
   return settings->value(key, defaultValue(key));
+}
+
+void Settings::restoreDefaultSettings()
+{
+  for (const auto &key : m_validKeys) {
+    instance()->setValue(key, defaultValue(key));
+  }
 }
 
 QString Settings::portableSettingsFile()
@@ -439,7 +393,6 @@ QString Settings::portableSettingsFile()
 
 void Settings::removeUnknownScreens(const QStringList &knownScreens)
 {
-  QMutexLocker locker(&settingsMutex());
   const QStringList knownGroups = instance()->m_settings->childGroups();
   for (const auto &group : knownGroups) {
     if (m_validGroup.contains(group) || knownScreens.contains(group))
@@ -472,7 +425,6 @@ QVariant Settings::screenDefaults(const QString &key)
 
 QStringList Settings::knownScreens()
 {
-  QMutexLocker locker(&settingsMutex());
   const QStringList knownGroups = instance()->m_settings->childGroups();
   QStringList screens;
   for (const auto &group : knownGroups) {
@@ -481,21 +433,4 @@ QStringList Settings::knownScreens()
     }
   }
   return screens;
-}
-
-QString Settings::displayName()
-{
-  if (const auto name = cleanDisplayName(value(Core::DisplayName).toString()); !name.isEmpty())
-    return name;
-  return cleanDisplayName(value(Core::ComputerName).toString());
-}
-
-QString Settings::hostId()
-{
-  QMutexLocker locker(&settingsMutex());
-  auto id = QUuid::fromString(value(Lan::HostId).toString());
-  if (id.isNull())
-    id = QUuid::createUuid();
-  setValue(Lan::HostId, id.toString(QUuid::WithoutBraces));
-  return id.toString(QUuid::WithoutBraces);
 }

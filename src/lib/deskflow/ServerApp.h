@@ -19,7 +19,10 @@
 enum class ServerState
 {
   Uninitialized,
+  Initializing,
+  InitializingToStart,
   Initialized,
+  Starting,
   Started
 };
 
@@ -28,9 +31,9 @@ namespace deskflow {
 class Screen;
 }
 class ClientListener;
+class EventQueueTimer;
 class ILogOutputter;
 class IEventQueue;
-class EventQueueTimer;
 class ISocketFactory;
 
 namespace deskflow {
@@ -43,7 +46,7 @@ class ServerApp : public App
 
 public:
   explicit ServerApp(IEventQueue *events, const QString &processName = QString());
-  ~ServerApp() override;
+  ~ServerApp() override = default;
 
   //
   // IApp overrides
@@ -55,7 +58,7 @@ public:
   bool loadConfig(const QString &filename) override;
   deskflow::Screen *createScreen() override;
   int mainLoop() override;
-  int runInner(const StartupFunc &startup) override;
+  int runInner(StartupFunc startup) override;
   int start() override;
   void startNode() override;
 
@@ -67,12 +70,26 @@ public:
   void forceReconnect();
   void resetServer();
   void handleClientConnected(const Event &e, ClientListener *listener);
+  void closeServer(Server *server);
+  void stopRetryTimer();
+  void closeClientListener(ClientListener *listen);
   void stopServer();
+  void closePrimaryClient(PrimaryClient *primaryClient);
+  void closeServerScreen(deskflow::Screen *screen);
   void cleanupServer();
   bool initServer();
+  void retryHandler();
+  deskflow::Screen *openServerScreen();
+  PrimaryClient *openPrimaryClient(const std::string &name, deskflow::Screen *screen);
   void handleSuspend();
   void handleResume();
+  ClientListener *openClientListener(const NetworkAddress &address);
+  Server *openServer(ServerConfig &config, PrimaryClient *primaryClient);
   bool startServer();
+  Server *getServerPtr()
+  {
+    return m_server;
+  }
 
   //
   // Static functions
@@ -85,28 +102,18 @@ public:
   }
 
 private:
-  void restartAfterResume();
-  void stopResumeRetry();
-  void closeServer();
-  void closeClientListener(std::unique_ptr<ClientListener> listener);
-  void closeServerScreen(std::unique_ptr<deskflow::Screen> screen);
-  std::unique_ptr<deskflow::Screen> openServerScreen();
-  std::unique_ptr<ClientListener> openClientListener(const NetworkAddress &address);
-  std::unique_ptr<Server> openServer(ServerConfig &config, PrimaryClient *primaryClient);
+  void handleScreenSwitched() const;
   std::unique_ptr<ISocketFactory> getSocketFactory() const;
   NetworkAddress getAddress(const NetworkAddress &address) const;
 
   bool m_suspended = false;
-  EventQueueTimer *m_resumeRetryTimer = nullptr;
-  int m_resumeRetries = 0;
+  Server *m_server = nullptr;
   ServerState m_serverState = ServerState::Uninitialized;
-  std::unique_ptr<NetworkAddress> m_deskflowAddress;
+  deskflow::Screen *m_serverScreen = nullptr;
+  PrimaryClient *m_primaryClient = nullptr;
+  ClientListener *m_listener = nullptr;
+  EventQueueTimer *m_timer = nullptr;
+  NetworkAddress *m_deskflowAddress = nullptr;
   std::string m_name;
-  // declared in dependency order and destroyed in reverse: the server first, then what it points into,
-  // with the config last because the server keeps raw pointers into it
   std::shared_ptr<deskflow::server::Config> m_config;
-  std::unique_ptr<deskflow::Screen> m_serverScreen;
-  std::unique_ptr<PrimaryClient> m_primaryClient;
-  std::unique_ptr<ClientListener> m_listener;
-  std::unique_ptr<Server> m_server;
 };

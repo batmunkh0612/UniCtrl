@@ -7,7 +7,6 @@
 #pragma once
 
 #include "arch/Arch.h"
-#include "base/Log.h"
 
 #include <QObject>
 
@@ -20,13 +19,7 @@ private Q_SLOTS:
   void dispatchEvent_noHandler_returnsFalse();
   void dispatchEvent_noTypeHandler_dispatchesUnknownHandler();
   void dispatchEvent_handlerRemovesItself_keepsHandlerAliveUntilReturn();
-  void addEvent_dataObjectWithFlags_deletedOnceAfterDispatch();
-  void deleteData_dontFreeData_keepsDataObject();
-  void loop_addEventFromOtherThreadsWhileStarting_deliversAll();
-  void waitForReady_afterLoopStarted_returns();
-  void newOneShotTimer_fromOtherThread_fires();
 
 private:
   Arch m_arch;
-  Log m_log;
 };

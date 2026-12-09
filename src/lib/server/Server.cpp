@@ -10,7 +10,6 @@
 
 #include "base/IEventQueue.h"
 #include "base/Log.h"
-#include "common/StatusSink.h"
 #include "deskflow/AppUtil.h"
 #include "deskflow/DeskflowException.h"
 #include "deskflow/IPlatformScreen.h"
@@ -19,40 +18,23 @@
 #include "deskflow/ProtocolTypes.h"
 #include "deskflow/Screen.h"
 #include "deskflow/StreamChunker.h"
+#include "deskflow/ipc/CoreIpc.h"
 #include "net/TCPSocket.h"
 #include "server/ClientListener.h"
 #include "server/ClientProxy.h"
 #include "server/ClientProxyUnknown.h"
 #include "server/PrimaryClient.h"
 
+#ifdef _WIN32
 #include <algorithm>
 #include <array>
+#endif
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
 
 using namespace deskflow::server;
-
-namespace {
-
-void applyMouseAdjustment(int32_t &dx, int32_t &dy)
-{
-  // TODO: move this to client side and use a qt setting or cli arg instead of env var.
-  const static auto adjustEnv = "DESKFLOW_MOUSE_ADJUSTMENT";
-  if (const char *envVal = std::getenv(adjustEnv); envVal) {
-    try {
-      double multiplier = std::stod(envVal);
-      dx = static_cast<int32_t>(std::round(dx * multiplier));
-      dy = static_cast<int32_t>(std::round(dy * multiplier));
-      LOG_VERBOSE("adjusted mouse x %.2f: %+d,%+d", multiplier, dx, dy);
-    } catch (const std::exception &e) {
-      LOG_ERR("invalid %s value: %s", adjustEnv, e.what());
-    }
-  }
-}
-
-} // namespace
 
 //
 // Server
@@ -144,15 +126,19 @@ Server::Server(ServerConfig &config, PrimaryClient *primaryClient, deskflow::Scr
   // set initial configuration
   setConfig(config);
 
-  // libportal enables hot keys only after the filter rules registered them, so the filter comes first there.
-  // Mac, X11 and Windows build the key map the filter needs in screen->enable(), so enable comes first.
-  if (m_screen->getPlatformScreen()->needsInputFilterBeforeEnable()) {
-    m_inputFilter->setPrimaryClient(m_primaryClient);
-    m_primaryClient->enable();
-  } else {
-    m_primaryClient->enable();
-    m_inputFilter->setPrimaryClient(m_primaryClient);
-  }
+  // If we are using libportal, we need to set the primary client first.
+  // This enables the rules of the primary client. The hotkeys are then enabled in EiScreen.cpp after the rules
+  // registered them.
+#if WINAPI_LIBPORTAL
+  // enable primary client
+  m_inputFilter->setPrimaryClient(m_primaryClient);
+  m_primaryClient->enable();
+  // If we are on Mac, X11 or Windows, we need a key map, which is created in screen->enable().
+  // So we need to enable the screen first, then enable the primary client.
+#else
+  m_primaryClient->enable();
+  m_inputFilter->setPrimaryClient(m_primaryClient);
+#endif
   // Determine if scroll lock is already set. If so, lock the cursor to the
   // primary screen (unless the user has disabled lock to screen in config)
   if (!m_disableLockToScreen && (m_primaryClient->getToggleMask() & KeyModifierScrollLock)) {
@@ -180,11 +166,6 @@ Server::~Server()
   m_events->removeHandler(PrimaryScreenSaverDeactivated, m_primaryClient->getEventTarget());
   m_events->removeHandler(PrimaryScreenFakeInputBegin, m_inputFilter);
   m_events->removeHandler(PrimaryScreenFakeInputEnd, m_inputFilter);
-  m_events->removeHandler(ServerSwitchToScreen, m_inputFilter);
-  m_events->removeHandler(ServerSwitchInDirection, m_inputFilter);
-  m_events->removeHandler(ServerToggleScreen, m_inputFilter);
-  m_events->removeHandler(ServerKeyboardBroadcast, m_inputFilter);
-  m_events->removeHandler(ServerLockCursorToScreen, m_inputFilter);
   m_events->removeHandler(Timer, this);
   stopSwitch();
 
@@ -197,20 +178,22 @@ Server::~Server()
 
   for (auto index = m_oldClients.begin(); index != m_oldClients.end(); ++index) {
     BaseClientProxy *client = index->first;
-    m_events->removeHandler(Timer, index->second);
     m_events->deleteTimer(index->second);
+    m_events->removeHandler(Timer, client);
     m_events->removeHandler(ClientProxyDisconnected, client);
     delete client;
   }
 
   // See at Server::Server for why we do this in this order.
-  if (m_screen->getPlatformScreen()->needsInputFilterBeforeEnable()) {
-    m_primaryClient->disable();
-    m_inputFilter->setPrimaryClient(nullptr);
-  } else {
-    m_inputFilter->setPrimaryClient(nullptr);
-    m_primaryClient->disable();
-  }
+#if WINAPI_LIBPORTAL
+  // disable and disconnect primary client
+  m_primaryClient->disable();
+  // remove input filter
+  m_inputFilter->setPrimaryClient(nullptr);
+#else
+  m_inputFilter->setPrimaryClient(nullptr);
+  m_primaryClient->disable();
+#endif
   removeClient(m_primaryClient);
 }
 
@@ -241,9 +224,10 @@ bool Server::setConfig(const ServerConfig &config)
   // configured a LockCursorToScreenAction then we don't add
   // ScrollLock as a hotkey.
   if (!m_disableLockToScreen && !m_config->hasLockToScreenAction()) {
-    InputFilter::Rule rule(std::make_unique<InputFilter::KeystrokeCondition>(m_events, kKeyScrollLock, 0));
-    rule.adoptAction(std::make_unique<InputFilter::LockCursorToScreenAction>(m_events), true);
-    m_inputFilter->addFilterRule(std::move(rule));
+    IPlatformScreen::KeyInfo *key = IPlatformScreen::KeyInfo::alloc(kKeyScrollLock, 0, 0, 0);
+    InputFilter::Rule rule(new InputFilter::KeystrokeCondition(m_events, key));
+    rule.adoptAction(new InputFilter::LockCursorToScreenAction(m_events), true);
+    m_inputFilter->addFilterRule(rule);
   }
 
   // tell primary screen about reconfiguration
@@ -266,19 +250,12 @@ void Server::adoptClient(BaseClientProxy *client)
   m_events->addHandler(EventTypes::ClientProxyDisconnected, client, [this, client](const auto &) {
     handleClientDisconnected(client);
   });
-  // a closed remote client still needs the handler to leave m_oldClients; nothing else will disconnect
-  const auto reject = [this, client](const char *msg) {
-    closeClient(client, msg);
-    if (dynamic_cast<ClientProxy *>(client) == nullptr) {
-      m_events->removeHandler(EventTypes::ClientProxyDisconnected, client);
-    }
-  };
 
   // name must be in our configuration
   if (!m_config->isScreen(client->getName())) {
     LOG_WARN("unrecognised client name \"%s\", check server config", client->getName().c_str());
-    deskflow::reportStatus("unrecognisedClient", QString::fromStdString(client->getName()));
-    reject(kMsgEUnknown);
+    ipcSendToClient("unrecognisedClient", QString::fromStdString(client->getName()));
+    closeClient(client, kMsgEUnknown);
     return;
   }
 
@@ -286,11 +263,11 @@ void Server::adoptClient(BaseClientProxy *client)
   if (!addClient(client)) {
     // can only have one screen with a given name at any given time
     LOG_WARN("a client with name \"%s\" is already connected", getName(client).c_str());
-    reject(kMsgEBusy);
+    closeClient(client, kMsgEBusy);
     return;
   }
   LOG_DEBUG("client \"%s\" has connected", getName(client).c_str());
-  deskflow::reportConnectionState(deskflow::core::ConnectionState::Connected);
+  ipcSendConnectionState(deskflow::core::ConnectionState::Connected);
   sendConnectedClientsIpc();
 
   // send configuration options to client
@@ -324,6 +301,11 @@ std::string Server::protocolString() const
   return networkProtocolToName(m_protocol).toStdString();
 }
 
+uint32_t Server::getNumClients() const
+{
+  return (int32_t)m_clients.size();
+}
+
 void Server::getClients(std::vector<std::string> &list) const
 {
   list.clear();
@@ -341,7 +323,7 @@ void Server::sendConnectedClientsIpc() const
       clientList.append(QString::fromStdString(name));
     }
   }
-  deskflow::reportStatus("connectedClients", clientList.join(","));
+  ipcSendToClient("connectedClients", clientList.join(","));
 }
 
 std::string Server::getName(const BaseClientProxy *client) const
@@ -413,8 +395,10 @@ int32_t Server::getJumpZoneSize(const BaseClientProxy *client) const
   }
 }
 
-void Server::warnIfOutsideScreen(const BaseClientProxy *dst, int32_t x, int32_t y) const
+void Server::switchScreen(BaseClientProxy *dst, int32_t x, int32_t y, bool forScreensaver)
 {
+  assert(dst != nullptr);
+
   int32_t dx;
   int32_t dy;
   int32_t dw;
@@ -449,22 +433,7 @@ void Server::warnIfOutsideScreen(const BaseClientProxy *dst, int32_t x, int32_t 
         y, dy + dh
     );
   }
-}
 
-void Server::sendClipboardsToActive()
-{
-  for (ClipboardID id = 0; id < kClipboardEnd; ++id) {
-    if (m_clipboards[id].m_clipboard.marshall().size() > getMaximumClipboardSizeBytes()) {
-      continue;
-    }
-    m_active->setClipboard(id, &m_clipboards[id].m_clipboard);
-  }
-}
-
-void Server::switchScreen(BaseClientProxy *dst, int32_t x, int32_t y, bool forScreensaver)
-{
-  assert(dst != nullptr);
-  warnIfOutsideScreen(dst, x, y);
   assert(m_active != nullptr);
 
   LOG_INFO("switch from \"%s\" to \"%s\" at %d,%d", getName(m_active).c_str(), getName(dst).c_str(), x, y);
@@ -505,7 +474,7 @@ void Server::switchScreen(BaseClientProxy *dst, int32_t x, int32_t y, bool forSc
 #if defined(__APPLE__)
     if (dst != m_primaryClient) {
       std::string secureInputApplication = m_primaryClient->getSecureInputApp();
-      if (!secureInputApplication.empty()) {
+      if (secureInputApplication != "") {
         // display notification on the server
         m_primaryClient->secureInputNotification(secureInputApplication);
         // display notification on the client
@@ -524,7 +493,14 @@ void Server::switchScreen(BaseClientProxy *dst, int32_t x, int32_t y, bool forSc
     m_active->enter(x, y, m_seqNum, m_primaryClient->getToggleMask(), forScreensaver);
 
     if (m_enableClipboard) {
-      sendClipboardsToActive();
+      // send the clipboard data to new active screen
+      for (ClipboardID id = 0; id < kClipboardEnd; ++id) {
+        // Hackity hackity hack
+        if (m_clipboards[id].m_clipboard.marshall().size() > (m_maximumClipboardSize * 1024)) {
+          continue;
+        }
+        m_active->setClipboard(id, &m_clipboards[id].m_clipboard);
+      }
     }
 
     auto *info = new Server::SwitchToScreenInfo(m_active->getName());
@@ -621,7 +597,6 @@ BaseClientProxy *Server::getNeighbor(const BaseClientProxy *src, Direction dir, 
 
   // search for the closest neighbor that exists in direction dir
   float tTmp;
-  std::set<std::string> skipped;
   for (;;) {
     std::string dstName(m_config->getNeighbor(srcName, dir, t, &tTmp));
 
@@ -642,11 +617,7 @@ BaseClientProxy *Server::getNeighbor(const BaseClientProxy *src, Direction dir, 
       return index->second;
     }
 
-    // skip over unconnected screen, giving up if the links loop back
-    if (!skipped.insert(dstName).second) {
-      LOG_VERBOSE("neighbor cycle on %s of \"%s\"", Config::dirName(dir), srcName.c_str());
-      return nullptr;
-    }
+    // skip over unconnected screen
     LOG_VERBOSE("ignored \"%s\" on %s of \"%s\"", dstName.c_str(), Config::dirName(dir), srcName.c_str());
     srcName = dstName;
 
@@ -838,12 +809,12 @@ bool Server::isSwitchOkay(
   }
 
   // is this a double tap and do we care?
-  if (!allowSwitch && m_switchTwoTap.isEnabled()) {
-    if (isNewDirection || !m_switchTwoTap.isStarted() || !m_switchTwoTap.isSecondTap()) {
+  if (!allowSwitch && m_switchTwoTapDelay > 0.0) {
+    if (isNewDirection || !isSwitchTwoTapStarted() || !shouldSwitchTwoTap()) {
       // tapping a different or new edge or second tap not
       // fast enough.  prepare for second tap.
       preventSwitch = true;
-      m_switchTwoTap.start();
+      startSwitchTwoTap();
     } else {
       // got second tap
       allowSwitch = true;
@@ -894,12 +865,7 @@ bool Server::isSwitchOkay(
 
 void Server::noSwitch(int32_t x, int32_t y)
 {
-  if (m_switchTwoTap.isStarted()) {
-    SwitchTwoTap::Area area;
-    m_active->getShape(area.x, area.y, area.w, area.h);
-    const auto tapZone = std::max(m_primaryClient->getJumpZoneSize(), m_switchTwoTapZone);
-    m_switchTwoTap.arm(m_switchDir, area, tapZone, {x, y, m_xDelta, m_yDelta, m_xDelta2, m_yDelta2});
-  }
+  armSwitchTwoTap(x, y);
   stopSwitchWait();
 }
 
@@ -908,9 +874,83 @@ void Server::stopSwitch()
   if (m_switchScreen != nullptr) {
     m_switchScreen = nullptr;
     m_switchDir = Direction::NoDirection;
-    m_switchTwoTap.stop();
+    stopSwitchTwoTap();
     stopSwitchWait();
   }
+}
+
+void Server::startSwitchTwoTap()
+{
+  m_switchTwoTapEngaged = true;
+  m_switchTwoTapArmed = false;
+  m_switchTwoTapTimer.reset();
+  LOG_VERBOSE("waiting for second tap");
+}
+
+void Server::armSwitchTwoTap(int32_t x, int32_t y)
+{
+  if (m_switchTwoTapEngaged) {
+    if (m_switchTwoTapTimer.getTime() > m_switchTwoTapDelay) {
+      // second tap took too long.  disengage.
+      stopSwitchTwoTap();
+    } else if (!m_switchTwoTapArmed) {
+      // still time for a double tap.  see if we left the tap
+      // zone and, if so, arm the two tap.
+      int32_t ax;
+      int32_t ay;
+      int32_t aw;
+      int32_t ah;
+      m_active->getShape(ax, ay, aw, ah);
+      int32_t tapZone = m_primaryClient->getJumpZoneSize();
+      if (tapZone < m_switchTwoTapZone) {
+        tapZone = m_switchTwoTapZone;
+      }
+      if (x >= ax + tapZone && x < ax + aw - tapZone && y >= ay + tapZone && y < ay + ah - tapZone) {
+        // win32 can generate bogus mouse events that appear to
+        // move in the opposite direction that the mouse actually
+        // moved.  try to ignore that crap here.
+        switch (m_switchDir) {
+          using enum Direction;
+        case Left:
+          m_switchTwoTapArmed = (m_xDelta > 0 && m_xDelta2 > 0);
+          break;
+
+        case Right:
+          m_switchTwoTapArmed = (m_xDelta < 0 && m_xDelta2 < 0);
+          break;
+
+        case Top:
+          m_switchTwoTapArmed = (m_yDelta > 0 && m_yDelta2 > 0);
+          break;
+
+        case Bottom:
+          m_switchTwoTapArmed = (m_yDelta < 0 && m_yDelta2 < 0);
+          break;
+
+        default:
+          break;
+        }
+      }
+    }
+  }
+}
+
+void Server::stopSwitchTwoTap()
+{
+  m_switchTwoTapEngaged = false;
+  m_switchTwoTapArmed = false;
+}
+
+bool Server::isSwitchTwoTapStarted() const
+{
+  return m_switchTwoTapEngaged;
+}
+
+bool Server::shouldSwitchTwoTap() const
+{
+  // this is the second tap if two-tap is armed and this tap
+  // came fast enough
+  return (m_switchTwoTapArmed && m_switchTwoTapTimer.getTime() <= m_switchTwoTapDelay);
 }
 
 void Server::startSwitchWait(int32_t x, int32_t y)
@@ -1056,7 +1096,11 @@ void Server::processOptions()
       }
       stopSwitchWait();
     } else if (id == kOptionScreenSwitchTwoTap) {
-      m_switchTwoTap.setDelay(1.0e-3 * static_cast<double>(value));
+      m_switchTwoTapDelay = 1.0e-3 * static_cast<double>(value);
+      if (m_switchTwoTapDelay < 0.0) {
+        m_switchTwoTapDelay = 0.0;
+      }
+      stopSwitchTwoTap();
     } else if (id == kOptionRelativeMouseMoves) {
       newRelativeMoves = (value != 0);
     } else if (id == kOptionDefaultLockToScreenState) {
@@ -1084,7 +1128,7 @@ void Server::processOptions()
     stopRelativeMoves();
   }
   m_relativeMoves = newRelativeMoves;
-  m_protocol = m_config->getServerOptions().protocol;
+  m_protocol = Settings::networkProtocol();
 }
 
 void Server::handleShapeChanged(BaseClientProxy *client)
@@ -1181,20 +1225,20 @@ void Server::handleClipboardChanged(const Event &event, BaseClientProxy *client)
 
 void Server::handleKeyDownEvent(const Event &event)
 {
-  const auto *info = static_cast<const IPlatformScreen::KeyInfo *>(event.getDataObject());
+  const auto *info = static_cast<IPlatformScreen::KeyInfo *>(event.getData());
   auto lang = AppUtil::instance().getCurrentLanguageCode();
   onKeyDown(info->m_key, info->m_mask, info->m_button, lang, info->m_screens.c_str());
 }
 
 void Server::handleKeyUpEvent(const Event &event)
 {
-  auto *info = static_cast<const IPlatformScreen::KeyInfo *>(event.getDataObject());
+  auto *info = static_cast<IPlatformScreen::KeyInfo *>(event.getData());
   onKeyUp(info->m_key, info->m_mask, info->m_button, info->m_screens.c_str());
 }
 
 void Server::handleKeyRepeatEvent(const Event &event)
 {
-  const auto *info = static_cast<const IPlatformScreen::KeyInfo *>(event.getDataObject());
+  const auto *info = static_cast<IPlatformScreen::KeyInfo *>(event.getData());
   auto lang = AppUtil::instance().getCurrentLanguageCode();
   onKeyRepeat(info->m_key, info->m_mask, info->m_count, info->m_button, lang);
 }
@@ -1251,7 +1295,7 @@ void Server::handleClientDisconnected(BaseClientProxy *client)
 
   // m_clients always contains the primary (server) screen, so 1 means no remote clients.
   using enum deskflow::core::ConnectionState;
-  deskflow::reportConnectionState(m_clients.size() <= 1 ? Listening : Connected);
+  ipcSendConnectionState(m_clients.size() <= 1 ? Listening : Connected);
   sendConnectedClientsIpc();
 
   delete client;
@@ -1268,7 +1312,7 @@ void Server::handleClientCloseTimeout(BaseClientProxy *client)
 
 void Server::handleSwitchToScreenEvent(const Event &event)
 {
-  const auto *info = static_cast<const SwitchToScreenInfo *>(event.getDataObject());
+  const auto *info = static_cast<SwitchToScreenInfo *>(event.getData());
 
   ClientList::const_iterator index = m_clients.find(info->m_screen);
   if (index == m_clients.end()) {
@@ -1280,7 +1324,7 @@ void Server::handleSwitchToScreenEvent(const Event &event)
 
 void Server::handleSwitchInDirectionEvent(const Event &event)
 {
-  const auto *info = static_cast<const SwitchInDirectionInfo *>(event.getDataObject());
+  const auto *info = static_cast<SwitchInDirectionInfo *>(event.getData());
 
   // jump to screen in chosen direction from center of this screen
   int32_t x = m_x;
@@ -1330,7 +1374,7 @@ void Server::handleToggleScreenEvent(const Event &)
 
 void Server::handleKeyboardBroadcastEvent(const Event &event)
 {
-  const auto *info = static_cast<const KeyboardBroadcastInfo *>(event.getDataObject());
+  const auto *info = static_cast<KeyboardBroadcastInfo *>(event.getData());
 
   // choose new state
   bool newState;
@@ -1353,15 +1397,16 @@ void Server::handleKeyboardBroadcastEvent(const Event &event)
   if (newState != m_keyboardBroadcasting || info->m_screens != m_keyboardBroadcastingScreens) {
     m_keyboardBroadcasting = newState;
     m_keyboardBroadcastingScreens = info->m_screens;
-    LOG_DEBUG(
-        "keyboard broadcasting %s: %s", m_keyboardBroadcasting ? "on" : "off", m_keyboardBroadcastingScreens.c_str()
+    LOG(
+        (CLOG_DEBUG "keyboard broadcasting %s: %s", m_keyboardBroadcasting ? "on" : "off",
+         m_keyboardBroadcastingScreens.c_str())
     );
   }
 }
 
 void Server::handleLockCursorToScreenEvent(const Event &event)
 {
-  const auto *info = static_cast<const LockCursorToScreenInfo *>(event.getDataObject());
+  const auto *info = static_cast<LockCursorToScreenInfo *>(event.getData());
 
   // choose new state
   bool newState;
@@ -1402,18 +1447,15 @@ void Server::onClipboardChanged(const BaseClientProxy *sender, ClipboardID id, u
     return;
   }
 
-  // only the screen that grabbed a clipboard may change it
-  if (clipboard.m_clipboardOwner != getName(sender)) {
-    LOG_WARN("ignored screen \"%s\" update of clipboard %d it does not own", getName(sender).c_str(), id);
-    return;
-  }
+  // should be the expected client
+  assert(sender == m_clients.find(clipboard.m_clipboardOwner)->second);
 
   // get data
   sender->getClipboard(id, &clipboard.m_clipboard);
 
   std::string data = clipboard.m_clipboard.marshall();
   if (data.size() > m_maximumClipboardSize * 1024) {
-    LOG_WARN("not sending clipboard data, exceeds limit: %zu KB", m_maximumClipboardSize);
+    LOG_WARN("not sending clipboard data, exceeds limit: %i KB", m_maximumClipboardSize);
     return;
   }
 
@@ -1495,7 +1537,22 @@ void Server::onKeyDown(KeyID id, KeyModifierMask mask, KeyButton button, const s
   LOG_VERBOSE("onKeyDown id=%d mask=0x%04x button=0x%04x lang=%s", id, mask, button, lang.c_str());
   assert(m_active != nullptr);
 
-  relayKey(screens, [&](BaseClientProxy *client) { client->keyDown(id, mask, button, lang); });
+  // relay
+  if (!m_keyboardBroadcasting && IKeyState::KeyInfo::isDefault(screens)) {
+    m_active->keyDown(id, mask, button, lang);
+  } else {
+    if (!screens && m_keyboardBroadcasting) {
+      screens = m_keyboardBroadcastingScreens.c_str();
+      if (IKeyState::KeyInfo::isDefault(screens)) {
+        screens = "*";
+      }
+    }
+    for (ClientList::const_iterator index = m_clients.begin(); index != m_clients.end(); ++index) {
+      if (IKeyState::KeyInfo::contains(screens, index->first)) {
+        index->second->keyDown(id, mask, button, lang);
+      }
+    }
+  }
 }
 
 void Server::onKeyUp(KeyID id, KeyModifierMask mask, KeyButton button, const char *screens)
@@ -1503,32 +1560,29 @@ void Server::onKeyUp(KeyID id, KeyModifierMask mask, KeyButton button, const cha
   LOG_VERBOSE("onKeyUp id=%d mask=0x%04x button=0x%04x", id, mask, button);
   assert(m_active != nullptr);
 
-  relayKey(screens, [&](BaseClientProxy *client) { client->keyUp(id, mask, button); });
-}
-
-void Server::relayKey(const char *screens, const std::function<void(BaseClientProxy *)> &send)
-{
+  // relay
   if (!m_keyboardBroadcasting && IKeyState::KeyInfo::isDefault(screens)) {
-    send(m_active);
-    return;
-  }
-  if (m_keyboardBroadcasting && IKeyState::KeyInfo::isDefault(screens)) {
-    screens = m_keyboardBroadcastingScreens.c_str();
-    if (IKeyState::KeyInfo::isDefault(screens)) {
-      screens = "*";
+    m_active->keyUp(id, mask, button);
+  } else {
+    if (!screens && m_keyboardBroadcasting) {
+      screens = m_keyboardBroadcastingScreens.c_str();
+      if (IKeyState::KeyInfo::isDefault(screens)) {
+        screens = "*";
+      }
     }
-  }
-  for (const auto &[name, client] : m_clients) {
-    if (IKeyState::KeyInfo::contains(screens, name)) {
-      send(client);
+    for (ClientList::const_iterator index = m_clients.begin(); index != m_clients.end(); ++index) {
+      if (IKeyState::KeyInfo::contains(screens, index->first)) {
+        index->second->keyUp(id, mask, button);
+      }
     }
   }
 }
 
 void Server::onKeyRepeat(KeyID id, KeyModifierMask mask, int32_t count, KeyButton button, const std::string &lang)
 {
-  LOG_VERBOSE(
-      "onKeyRepeat id=%d mask=0x%04x count=%d button=0x%04x lang=\"%s\"", id, mask, count, button, lang.c_str()
+  LOG(
+      (CLOG_VERBOSE "onKeyRepeat id=%d mask=0x%04x count=%d button=0x%04x lang=\"%s\"", id, mask, count, button,
+       lang.c_str())
   );
   assert(m_active != nullptr);
 
@@ -1654,7 +1708,19 @@ bool Server::onMouseMovePrimary(int32_t x, int32_t y)
 void Server::onMouseMoveSecondary(int32_t dx, int32_t dy)
 {
   LOG_VERBOSE("mouse move on secondary: %+d,%+d", dx, dy);
-  applyMouseAdjustment(dx, dy);
+
+  // TODO: move this to client side and use a qt setting or cli arg instead of env var.
+  const static auto adjustEnv = "DESKFLOW_MOUSE_ADJUSTMENT";
+  if (const char *envVal = std::getenv(adjustEnv); envVal) {
+    try {
+      double multiplier = std::stod(envVal);
+      dx = static_cast<int32_t>(std::round(dx * multiplier));
+      dy = static_cast<int32_t>(std::round(dy * multiplier));
+      LOG_VERBOSE("adjusted mouse x %.2f: %+d,%+d", multiplier, dx, dy);
+    } catch (const std::exception &e) {
+      LOG_ERR("invalid %s value: %s", adjustEnv, e.what());
+    }
+  }
 
   // mouse move on secondary (client's) screen
   assert(m_active != nullptr);
@@ -1691,114 +1757,123 @@ void Server::onMouseMoveSecondary(int32_t dx, int32_t dy)
   m_x += dx;
   m_y += dy;
 
-  if (BaseClientProxy *newScreen = findSecondarySwitchTarget(); newScreen != nullptr) {
-    switchScreen(newScreen, m_x, m_y, false);
-  } else {
-    // the neighbour lookup may have moved m_x/m_y, so clamp the original position
-    clampToActiveScreen(xOld, yOld, xOld + dx, yOld + dy);
-  }
-}
-
-BaseClientProxy *Server::findSecondarySwitchTarget()
-{
+  // get screen shape
   int32_t ax;
   int32_t ay;
   int32_t aw;
   int32_t ah;
   m_active->getShape(ax, ay, aw, ah);
 
-  // clamp position to screen
-  int32_t xc = m_x;
-  int32_t yc = m_y;
-  if (xc < ax) {
-    xc = ax;
-  } else if (xc >= ax + aw) {
-    xc = ax + aw - 1;
-  }
-  if (yc < ay) {
-    yc = ay;
-  } else if (yc >= ay + ah) {
-    yc = ay + ah - 1;
-  }
-
-  Direction dir;
-  using enum Direction;
-  if (m_x < ax) {
-    dir = Left;
-  } else if (m_x > ax + aw - 1) {
-    dir = Right;
-  } else if (m_y < ay) {
-    dir = Top;
-  } else if (m_y > ay + ah - 1) {
-    dir = Bottom;
-  } else {
-    // we haven't left the screen.  if waiting and mouse is not on the
-    // border we're waiting on then stop waiting.  also if it's not on
-    // the border then arm the double tap.
-    if (m_switchScreen != nullptr && isAwayFromSwitchEdge(ax, ay, aw, ah)) {
-      noSwitch(m_x, m_y);
+  // find direction of neighbor and get the neighbor
+  bool jump = true;
+  BaseClientProxy *newScreen;
+  do {
+    // clamp position to screen
+    int32_t xc = m_x;
+    int32_t yc = m_y;
+    if (xc < ax) {
+      xc = ax;
+    } else if (xc >= ax + aw) {
+      xc = ax + aw - 1;
     }
-    return nullptr;
-  }
+    if (yc < ay) {
+      yc = ay;
+    } else if (yc >= ay + ah) {
+      yc = ay + ah - 1;
+    }
 
-  // try to switch screen.  get the neighbor.
-  BaseClientProxy *newScreen = mapToNeighbor(m_active, dir, m_x, m_y);
-
-  // see if we should switch
-  return isSwitchOkay(newScreen, dir, m_x, m_y, xc, yc) ? newScreen : nullptr;
-}
-
-bool Server::isAwayFromSwitchEdge(int32_t ax, int32_t ay, int32_t aw, int32_t ah) const
-{
-  const int32_t zoneSize = m_primaryClient->getJumpZoneSize();
-  switch (m_switchDir) {
+    Direction dir;
     using enum Direction;
-  case Left:
-    return m_x >= ax + zoneSize;
+    if (m_x < ax) {
+      dir = Left;
+    } else if (m_x > ax + aw - 1) {
+      dir = Right;
+    } else if (m_y < ay) {
+      dir = Top;
+    } else if (m_y > ay + ah - 1) {
+      dir = Bottom;
+    } else {
+      // we haven't left the screen
+      newScreen = m_active;
+      jump = false;
 
-  case Right:
-    return m_x <= ax + aw - 1 - zoneSize;
+      // if waiting and mouse is not on the border we're waiting
+      // on then stop waiting.  also if it's not on the border
+      // then arm the double tap.
+      if (m_switchScreen != nullptr) {
+        bool clearWait;
+        int32_t zoneSize = m_primaryClient->getJumpZoneSize();
+        switch (m_switchDir) {
+        case Left:
+          clearWait = (m_x >= ax + zoneSize);
+          break;
 
-  case Top:
-    return m_y >= ay + zoneSize;
+        case Right:
+          clearWait = (m_x <= ax + aw - 1 - zoneSize);
+          break;
 
-  case Bottom:
-    return m_y <= ay + ah - 1 - zoneSize;
+        case Top:
+          clearWait = (m_y >= ay + zoneSize);
+          break;
 
-  default:
-    return false;
-  }
-}
+        case Bottom:
+          clearWait = (m_y <= ay + ah - 1 + zoneSize);
+          break;
 
-void Server::clampToActiveScreen(int32_t xOld, int32_t yOld, int32_t x, int32_t y)
-{
-  int32_t ax;
-  int32_t ay;
-  int32_t aw;
-  int32_t ah;
-  m_active->getShape(ax, ay, aw, ah);
+        default:
+          clearWait = false;
+          break;
+        }
+        if (clearWait) {
+          // still on local screen
+          noSwitch(m_x, m_y);
+        }
+      }
 
-  m_x = x;
-  m_y = y;
-  if (m_x < ax) {
-    m_x = ax;
-    LOG_VERBOSE("clamp to left of \"%s\"", getName(m_active).c_str());
-  } else if (m_x > ax + aw - 1) {
-    m_x = ax + aw - 1;
-    LOG_VERBOSE("clamp to right of \"%s\"", getName(m_active).c_str());
-  }
-  if (m_y < ay) {
-    m_y = ay;
-    LOG_VERBOSE("clamp to top of \"%s\"", getName(m_active).c_str());
-  } else if (m_y > ay + ah - 1) {
-    m_y = ay + ah - 1;
-    LOG_VERBOSE("clamp to bottom of \"%s\"", getName(m_active).c_str());
-  }
+      // skip rest of block
+      break;
+    }
 
-  // warp cursor if it moved.
-  if (m_x != xOld || m_y != yOld) {
-    LOG_VERBOSE("move on %s to %d,%d", getName(m_active).c_str(), m_x, m_y);
-    m_active->mouseMove(m_x, m_y);
+    // try to switch screen.  get the neighbor.
+    newScreen = mapToNeighbor(m_active, dir, m_x, m_y);
+
+    // see if we should switch
+    if (!isSwitchOkay(newScreen, dir, m_x, m_y, xc, yc)) {
+      newScreen = m_active;
+      jump = false;
+    }
+  } while (false);
+
+  if (jump) {
+    int32_t newX = m_x;
+    int32_t newY = m_y;
+
+    // switch screens
+    switchScreen(newScreen, newX, newY, false);
+  } else {
+    // same screen.  clamp mouse to edge.
+    m_x = xOld + dx;
+    m_y = yOld + dy;
+    if (m_x < ax) {
+      m_x = ax;
+      LOG_VERBOSE("clamp to left of \"%s\"", getName(m_active).c_str());
+    } else if (m_x > ax + aw - 1) {
+      m_x = ax + aw - 1;
+      LOG_VERBOSE("clamp to right of \"%s\"", getName(m_active).c_str());
+    }
+    if (m_y < ay) {
+      m_y = ay;
+      LOG_VERBOSE("clamp to top of \"%s\"", getName(m_active).c_str());
+    } else if (m_y > ay + ah - 1) {
+      m_y = ay + ah - 1;
+      LOG_VERBOSE("clamp to bottom of \"%s\"", getName(m_active).c_str());
+    }
+
+    // warp cursor if it moved.
+    if (m_x != xOld || m_y != yOld) {
+      LOG_VERBOSE("move on %s to %d,%d", getName(m_active).c_str(), m_x, m_y);
+      m_active->mouseMove(m_x, m_y);
+    }
   }
 }
 
@@ -1882,11 +1957,8 @@ void Server::closeClient(BaseClientProxy *client, const char *msg)
   LOG_INFO("disconnecting client \"%s\"", getName(client).c_str());
 
   // send message
-  auto *clientProxy = dynamic_cast<ClientProxy *>(client);
-  if (clientProxy == nullptr) {
-    LOG_ERR("cannot close non-remote client \"%s\"", getName(client).c_str());
-    return;
-  }
+  // FIXME -- avoid type cast (kinda hard, though)
+  auto clientProxy = static_cast<ClientProxy *>(client);
   clientProxy->close(msg);
 
   // install timer.  wait timeout seconds for client to close.
@@ -1965,8 +2037,9 @@ void Server::forceLeaveClient(const BaseClientProxy *client)
 
     // don't notify active screen since it has probably already
     // disconnected.
-    LOG_INFO(
-        "jump from \"%s\" to \"%s\" at %d,%d", getName(active).c_str(), getName(m_primaryClient).c_str(), m_x, m_y
+    LOG(
+        (CLOG_INFO "jump from \"%s\" to \"%s\" at %d,%d", getName(active).c_str(), getName(m_primaryClient).c_str(),
+         m_x, m_y)
     );
 
     // cut over
