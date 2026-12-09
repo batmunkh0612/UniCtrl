@@ -20,7 +20,7 @@
 
 namespace validators {
 
-ScreenNameValidator::ScreenNameValidator(QLineEdit *lineEdit, ValidationError *error, const ScreenList *screens)
+ScreenNameValidator::ScreenNameValidator(QLineEdit *lineEdit, ValidationError *error, const ScreenList *pScreens)
     : LineEditValidator(lineEdit, error)
 {
   addValidator(std::make_unique<EmptyStringValidator>(tr("Computer name cannot be empty")));
@@ -28,7 +28,7 @@ ScreenNameValidator::ScreenNameValidator(QLineEdit *lineEdit, ValidationError *e
   addValidator(std::make_unique<ComputerNameValidator>(tr("Contains invalid characters or is too long")));
   addValidator(
       std::make_unique<ScreenDuplicationsValidator>(
-          tr("A computer with this name already exists"), lineEdit ? lineEdit->text() : "", screens
+          tr("A computer with this name already exists"), lineEdit ? lineEdit->text() : "", pScreens
       )
   );
 }

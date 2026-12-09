@@ -88,7 +88,5 @@ bool StreamFilter::adoptedStream() const
 
 void StreamFilter::filterEvent(const Event &event)
 {
-  Event forwarded(event.getType(), getEventTarget(), event.getData());
-  forwarded.setDataObject(event.getDataObject());
-  m_events->dispatchEvent(forwarded);
+  m_events->dispatchEvent(Event(event.getType(), getEventTarget(), event.getData()));
 }

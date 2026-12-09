@@ -421,9 +421,16 @@ int ArchNetworkWinsock::pollSocket(PollEntry pe[], int num, double timeout)
   }
 
   // add the unblock event
-  ArchThread thread = ArchMultithreadWindows::getInstance()->newCurrentThread();
-  WSAEVENT *unblockEvent = getUnblockEventForThread(thread);
+  ArchMultithreadWindows *mt = ArchMultithreadWindows::getInstance();
+  ArchThread thread = mt->newCurrentThread();
+  WSAEVENT *unblockEvent = (WSAEVENT *)mt->getNetworkDataForThread(thread);
   ARCH->closeThread(thread);
+  if (unblockEvent == nullptr) {
+    unblockEvent = new WSAEVENT;
+    m_unblockEvents.push_back(unblockEvent);
+    *unblockEvent = WSACreateEvent_winsock();
+    mt->setNetworkDataForCurrentThread(unblockEvent);
+  }
   events[n++] = *unblockEvent;
 
   // prepare timeout
@@ -435,6 +442,9 @@ int ArchNetworkWinsock::pollSocket(PollEntry pe[], int num, double timeout)
 
   // wait
   DWORD result = WSAWaitForMultipleEvents_winsock(n, events, FALSE, t, FALSE);
+
+  // reset the unblock event
+  WSAResetEvent_winsock(*unblockEvent);
 
   // handle results
   if (result == WSA_WAIT_FAILED) {
@@ -449,9 +459,7 @@ int ArchNetworkWinsock::pollSocket(PollEntry pe[], int num, double timeout)
     return 0;
   }
   if (result == WSA_WAIT_EVENT_0 + n - 1) {
-    // the unblock event was signalled.  only reset it here, so an unblock
-    // that arrives while handling socket events wakes the next poll instead
-    WSAResetEvent_winsock(*unblockEvent);
+    // the unblock event was signalled
     return 0;
   }
   for (i = 0, n = 0; i < num; ++i) {
@@ -509,22 +517,11 @@ int ArchNetworkWinsock::pollSocket(PollEntry pe[], int num, double timeout)
 void ArchNetworkWinsock::unblockPollSocket(ArchThread thread)
 {
   // set the unblock event
-  WSASetEvent_winsock(*getUnblockEventForThread(thread));
-}
-
-WSAEVENT *ArchNetworkWinsock::getUnblockEventForThread(ArchThread thread)
-{
-  // another thread may create the event first, to wake this one before its first poll
-  std::scoped_lock lock{m_unblockEventMutex};
   ArchMultithreadWindows *mt = ArchMultithreadWindows::getInstance();
-  auto *unblockEvent = static_cast<WSAEVENT *>(mt->getNetworkDataForThread(thread));
-  if (unblockEvent == nullptr) {
-    unblockEvent = new WSAEVENT;
-    m_unblockEvents.push_back(unblockEvent);
-    *unblockEvent = WSACreateEvent_winsock();
-    mt->setNetworkDataForThread(thread, unblockEvent);
+  WSAEVENT *unblockEvent = (WSAEVENT *)mt->getNetworkDataForThread(thread);
+  if (unblockEvent != nullptr) {
+    WSASetEvent_winsock(*unblockEvent);
   }
-  return unblockEvent;
 }
 
 size_t ArchNetworkWinsock::readSocket(ArchSocket s, void *buf, size_t len)

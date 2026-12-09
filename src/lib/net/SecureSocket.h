@@ -11,7 +11,7 @@
 #include "net/TCPSocket.h"
 
 #include <memory>
-#include <vector>
+#include <mutex>
 
 class Event;
 class IEventQueue;
@@ -20,7 +20,6 @@ class ISocketMultiplexerJob;
 class QString;
 
 struct Ssl;
-struct ssl_ctx_st;
 
 //! Secure socket
 /*!
@@ -62,25 +61,16 @@ public:
   bool isSecureReady() const;
   void secureConnect();
   void secureAccept();
+  int secureRead(void *buffer, int size, int &read);
+  int secureWrite(const void *buffer, int size, int &wrote);
   JobResult doRead() override;
   JobResult doWrite() override;
   void initSsl(bool server);
   bool loadCertificate(const QString &filename);
 
-  //! A context holding \p certPath's cert and key, shared until the file changes
-  /*!
-  Parsing the cert and key per connection is costly, so contexts are cached by
-  path and role.  The caller owns one reference and must SSL_CTX_free() it.
-  Returns nullptr (after logging) when the cert cannot be loaded.
-  */
-  static ssl_ctx_st *sharedContext(const QString &certPath, bool server, SecurityLevel securityLevel);
-
 private:
   // SSL
-  // these expect getMutex() held
-  bool loadCertificateLocked(const QString &filename);
-  int secureRead(void *buffer, int size, int &read);
-  int secureWrite(const void *buffer, int size, int &wrote);
+  void initContext(bool server);
   void createSSL();
   void freeSSL();
   int secureAccept(int s);
@@ -97,17 +87,18 @@ private:
   void handleTCPConnected(const Event &event);
 
 private:
-  // m_ssl and the TLS state below are guarded by TCPSocket's mutex (getMutex()), the one lock
-  // this class uses.  Lock order: multiplexer job list, then getMutex().  The service jobs run
-  // with both held; public entry points take getMutex() only after any job update.
+  // all accesses to m_ssl must be protected by this mutex. The only function that is called
+  // from outside SocketMultiplexer thread is close(), so we mostly care about things accessed
+  // by it.
+  std::mutex ssl_mutex_;
+
   std::unique_ptr<Ssl> m_ssl;
   bool m_secureReady = false;
   bool m_fatal = false;
-  bool m_server = false;
-  int m_handshakeRetry = 0;
   SecurityLevel m_securityLevel = SecurityLevel::Encrypted;
 
   bool m_writeRetry = false;
   int m_writeRetrySize = 0;
-  std::vector<uint8_t> m_writeBuffer;
+  int m_writeStaticBufferSize = 0;
+  void *m_writeStaticBuffer = nullptr;
 };

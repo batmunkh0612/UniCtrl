@@ -32,6 +32,6 @@ private:
    * \return An integer representation of the stage, the higher the number the
    * more recent the version
    */
-  static int getStageVersion(const QString &stage);
+  static int getStageVersion(QString stage);
   QNetworkAccessManager *m_network = nullptr;
 };

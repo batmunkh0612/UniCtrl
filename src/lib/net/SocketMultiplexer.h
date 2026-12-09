@@ -7,10 +7,8 @@
 
 #pragma once
 
-#include <functional>
 #include <list>
 #include <map>
-#include <memory>
 
 template <class T> class CondVar;
 class Mutex;
@@ -40,15 +38,6 @@ public:
 
   void removeSocket(ISocket *);
 
-  //! Replace the socket's job with the one \p makeJob returns (nullptr removes it)
-  /*!
-  \p makeJob runs while the job list is locked, so the job it builds
-  cannot be overtaken by one the service thread installs concurrently.
-  It may lock the socket's own mutex, which is always taken after the
-  job list lock.
-  */
-  void updateSocket(ISocket *, const std::function<ISocketMultiplexerJob *()> &makeJob);
-
   //@}
   //! @name accessors
   //@{
@@ -59,8 +48,8 @@ public:
   //@}
 
 private:
-  // list of jobs.  a list keeps the iterators in m_socketJobMap valid.
-  // only the thread holding the job list may touch either.
+  // list of jobs.  we use a list so we can safely iterate over it
+  // while other threads modify it.
   using SocketJobs = std::list<ISocketMultiplexerJob *>;
   using JobCursor = SocketJobs::iterator;
   using SocketJobMap = std::map<ISocket *, JobCursor>;
@@ -70,6 +59,19 @@ private:
   // threads must only modify these when m_pollable and m_polling are
   // false.  only the service thread sets m_polling.
   [[noreturn]] void serviceThread(const void *);
+
+  // create, iterate, and destroy a cursor.  a cursor is used to
+  // safely iterate through the job list while other threads modify
+  // the list.  it works by inserting a dummy item in the list and
+  // moving that item through the list.  the dummy item will never
+  // be removed by other edits so an iterator pointing at the item
+  // remains valid until we remove the dummy item in deleteCursor().
+  // nextCursor() finds the next non-dummy item, moves our dummy
+  // item just past it, and returns an iterator for the non-dummy
+  // item.  all cursor calls lock the mutex for their duration.
+  JobCursor newCursor();
+  JobCursor nextCursor(JobCursor);
+  void deleteCursor(JobCursor);
 
   // lock out locking the job list.  this blocks if another thread
   // has already locked out locking.  once it returns, only the
@@ -85,15 +87,16 @@ private:
   void unlockJobList();
 
 private:
-  std::unique_ptr<Mutex> m_mutex;
-  std::unique_ptr<Thread> m_thread;
+  Mutex *m_mutex = nullptr;
+  Thread *m_thread = nullptr;
   bool m_update = false;
-  std::unique_ptr<CondVar<bool>> m_jobsReady;
-  std::unique_ptr<CondVar<bool>> m_jobListLock;
-  std::unique_ptr<CondVar<bool>> m_jobListLockLocked;
-  std::unique_ptr<Thread> m_jobListLocker;
-  std::unique_ptr<Thread> m_jobListLockLocker;
+  CondVar<bool> *m_jobsReady = nullptr;
+  CondVar<bool> *m_jobListLock = nullptr;
+  CondVar<bool> *m_jobListLockLocked = nullptr;
+  Thread *m_jobListLocker = nullptr;
+  Thread *m_jobListLockLocker = nullptr;
 
   SocketJobs m_socketJobs = {};
   SocketJobMap m_socketJobMap = {};
+  ISocketMultiplexerJob *m_cursorMark = nullptr;
 };

@@ -9,38 +9,9 @@
 
 #include <common/Settings.h>
 
-struct Fingerprint;
-
 namespace deskflow::gui::TlsUtility {
 
-inline constexpr int kMinKeySize = 2048;
-
 bool generateCertificate();
-
-/**
- * @brief Raises Settings::Security::KeySize to kMinKeySize when it is smaller
- * @return true when the key size had to be raised
- */
-bool enforceMinKeySize();
-
-/**
- * @brief Makes sure the certificate at Settings::Security::Certificate exists, generating it when missing
- * @param replaceInvalid also regenerate an existing certificate that fails isCertValid()
- * @return the SHA256 fingerprint of the certificate, or an empty array on failure
- */
-QByteArray ensureCertificate(bool replaceInvalid);
-
-/**
- * @brief Checks whether a peer fingerprint is listed in a trusted fingerprint database
- * @param dbPath path of the database, see Settings::tlsTrustedServersDb and Settings::tlsTrustedClientsDb
- */
-bool isTrusted(const QString &dbPath, const Fingerprint &fingerprint);
-
-/**
- * @brief Adds a peer fingerprint to a trusted fingerprint database
- * @return false when the database could not be written
- */
-bool addTrusted(const QString &dbPath, const Fingerprint &fingerprint);
 
 /**
  * @brief Checks the settings values Settings::Security::TlsEnabled

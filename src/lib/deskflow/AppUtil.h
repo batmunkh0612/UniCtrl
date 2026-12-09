@@ -33,13 +33,8 @@ public:
     instance().exitApp(code);
   }
 
-  //! Runs the app; Windows overrides it to start as a service when the service manager launched it
-  virtual int run()
-  {
-    return app().runInner([this] { return app().start(); });
-  }
-
   // Virtual Methods subclasses can impliment
+  virtual int run() = 0;
   virtual std::vector<std::string> getKeyboardLayoutList() = 0;
   virtual std::string getCurrentLanguageCode() = 0;
 

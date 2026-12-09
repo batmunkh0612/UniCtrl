@@ -17,11 +17,8 @@
 #include <libportal/inputcapture.h>
 #include <libportal/portal.h>
 
-#include <atomic>
 #include <cstdint>
 #include <map>
-#include <memory>
-#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -141,7 +138,6 @@ private:
   static const char *barrierSideName(BarrierSide side);
   static int
   scaleCoordinateBetweenRanges(double value, int sourceMin, int sourceMax, int destinationMin, int destinationMax);
-  // getPortalBounds, getClosestReleaseBarrier and addBarrier need m_barrierMutex held
   bool getPortalBounds(Bounds &bounds) const;
   bool getClosestReleaseBarrier(
       double x, double y, int screenLeft, int screenTop, int screenRight, int screenBottom, const Bounds &portalBounds,
@@ -153,9 +149,9 @@ private:
 
   EiScreen *m_screen = nullptr;
   IEventQueue *m_events = nullptr;
-  [[maybe_unused]] int m_portalVersion = 0;
+  int m_portalVersion = 0;
 
-  std::unique_ptr<Thread> m_glibThread;
+  Thread *m_glibThread;
   GMainLoop *m_glibMainLoop = nullptr;
 
   XdpPortal *m_portal = nullptr;
@@ -168,17 +164,14 @@ private:
       {Signal::SelectionTransfer, 0},
   };
 
-  // written by portal callbacks on the glib thread, read by the event thread
-  std::atomic<bool> m_enabled = false;
-  std::atomic<bool> m_isActive = false;
-  std::atomic<std::uint32_t> m_activationId = 0;
+  bool m_enabled = false;
+  bool m_isActive = false;
+  std::uint32_t m_activationId = 0;
 
   std::vector<XdpInputCapturePointerBarrier *> m_barriers;
-  // rebuilt on the glib thread, read by release() on the event thread
-  mutable std::mutex m_barrierMutex;
   std::vector<BarrierInfo> m_barrierInfo;
 
-  std::unique_ptr<EiClipboard> m_clipboard;
+  EiClipboard *m_clipboard = nullptr;
 };
 
 } // namespace deskflow

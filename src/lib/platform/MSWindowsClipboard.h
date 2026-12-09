@@ -54,6 +54,8 @@ public:
   bool has(Format) const override;
   std::string get(Format) const override;
 
+  void setFacade(IMSWindowsClipboardFacade &facade);
+
 private:
   void clearConverters();
 
@@ -72,6 +74,7 @@ private:
   ConverterList m_converters;
   static UINT s_ownershipFormat;
   IMSWindowsClipboardFacade *m_facade;
+  bool m_deleteFacade;
 };
 
 //! Clipboard format converter interface

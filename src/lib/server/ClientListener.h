@@ -11,11 +11,9 @@
 #include "net/SecurityLevel.h"
 #include "server/Config.h"
 
-#include <cstddef>
 #include <deque>
-#include <map>
 #include <memory>
-#include <string>
+#include <set>
 
 class ClientProxy;
 class ClientProxyUnknown;
@@ -25,26 +23,14 @@ class ISocketFactory;
 class Server;
 class IEventQueue;
 class IDataSocket;
-class EventQueueTimer;
 
 class ClientListener
 {
 public:
-  // bound what an unauthenticated peer can hold open: sockets still in the TLS handshake
-  // plus clients that have not finished the hello exchange
-  static constexpr std::size_t s_maxPendingClients = 16;
-  // so one host cannot take every pending slot
-  // ponytail: keyed on the exact address, so an IPv6 host rotating addresses within its prefix
-  // gets past it and only the global cap holds; key on the /64 if that matters
-  static constexpr std::size_t s_maxPendingPerAddress = 4;
-  // seconds before listening again after the listen socket fails
-  static constexpr double s_listenRetryDelay = 5.0;
-
-  // The factories are adopted. A socket still in the TLS handshake after
-  // handshakeTimeout seconds is dropped.
+  // The factories are adopted.
   ClientListener(
       const NetworkAddress &, std::unique_ptr<ISocketFactory> socketFactory, IEventQueue *events,
-      SecurityLevel securityLevel, double handshakeTimeout = 10.0
+      SecurityLevel securityLevel
   );
   ClientListener(ClientListener const &) = delete;
   ClientListener(ClientListener &&) = delete;
@@ -81,31 +67,23 @@ public:
 private:
   // client connection event handlers
   void handleClientConnecting();
-  void handleListenError();
-  void scheduleListenRetry();
-  void retryListen();
-  void cancelListenRetry();
   void handleClientAccepted(IDataSocket *socket);
   void handleUnknownClient(ClientProxyUnknown *unknownClient);
   void handleClientDisconnected(ClientProxy *client);
 
-  void forgetClientSocket(IDataSocket *socket);
   void removeClientSocket(IDataSocket *socket);
   void cleanupListenSocket();
   void cleanupClientSockets();
   void start();
   void stop();
   void removeUnknownClient(ClientProxyUnknown *unknownClient);
-  std::size_t pendingFrom(const std::string &address) const;
 
 private:
-  // clients still in the hello exchange, with their peer address
-  using NewClients = std::map<ClientProxyUnknown *, std::string>;
+  using NewClients = std::set<ClientProxyUnknown *>;
   using WaitingClients = std::deque<ClientProxy *>;
-  // sockets still in the TLS handshake, each with its handshake deadline timer
-  using ClientSockets = std::map<IDataSocket *, EventQueueTimer *>;
+  using ClientSockets = std::set<IDataSocket *>;
 
-  std::unique_ptr<IListenSocket> m_listen;
+  IListenSocket *m_listen;
   std::unique_ptr<ISocketFactory> m_socketFactory;
   NewClients m_newClients;
   WaitingClients m_waitingClients;
@@ -114,6 +92,4 @@ private:
   SecurityLevel m_securityLevel;
   ClientSockets m_clientSockets;
   NetworkAddress m_address;
-  double m_handshakeTimeout;
-  EventQueueTimer *m_listenRetry = nullptr;
 };

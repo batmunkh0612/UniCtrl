@@ -24,7 +24,7 @@ void ClientProxy1_8::synchronizeLanguages() const
   auto localLayouts = layoutManager.getSerializedLocalLayouts();
   if (!localLayouts.empty()) {
     LOG_VERBOSE("send server languages to the client: %s", localLayouts.c_str());
-    ProtocolUtil::writef(getStream(), kMsgDLanguageSynchronisation, localLayouts);
+    ProtocolUtil::writef(getStream(), kMsgDLanguageSynchronisation, &localLayouts);
   } else {
     LOG_ERR("failed to read server languages");
   }
@@ -32,8 +32,11 @@ void ClientProxy1_8::synchronizeLanguages() const
 
 void ClientProxy1_8::keyDown(KeyID key, KeyModifierMask mask, KeyButton button, const std::string &language)
 {
-  LOG_VERBOSE("send key down to \"%s\" mask=0x%04x, layout=%s", getName().c_str(), mask, language.c_str());
-  ProtocolUtil::writef(getStream(), kMsgDKeyDown, key, mask, button, language);
+  LOG_VERBOSE(
+      "send key down to \"%s\" id=%d, mask=0x%04x, button=0x%04x, layout=%s", getName().c_str(), key, mask, button,
+      language.c_str()
+  );
+  ProtocolUtil::writef(getStream(), kMsgDKeyDown, key, mask, button, &language);
 }
 
 void ClientProxy1_8::keyRepeat(
@@ -41,7 +44,8 @@ void ClientProxy1_8::keyRepeat(
 )
 {
   LOG_VERBOSE(
-      "send key repeat to \"%s\" mask=0x%04x, count=%d, layout=%s", getName().c_str(), mask, count, language.c_str()
+      "send key repeat to \"%s\" id=%d, mask=0x%04x, count=%d, button=0x%04x, layout=%s", getName().c_str(), key, mask,
+      count, button, language.c_str()
   );
-  ProtocolUtil::writef(getStream(), kMsgDKeyRepeat, key, mask, count, button, language);
+  ProtocolUtil::writef(getStream(), kMsgDKeyRepeat, key, mask, count, button, &language);
 }

@@ -14,12 +14,10 @@
 #endif
 #include "platform/XDGPowerManager.h"
 
-#include <atomic>
 #include <bitset>
 #include <climits>
 #include <libei.h>
 #include <map>
-#include <memory>
 #include <mutex>
 #include <vector>
 
@@ -87,7 +85,6 @@ public:
   void setOptions(const OptionsList &options) override;
   void setSequenceNumber(std::uint32_t) override;
   bool isPrimary() const override;
-  bool needsInputFilterBeforeEnable() const override;
 
   // Send clipboard event (needed by PortalInputCapture)
   void sendClipboardEvent(EventTypes type, ClipboardID id) const;
@@ -95,7 +92,7 @@ public:
   // Local clipboard cache (used by PortalRemoteDesktop to land selection reads)
   EiClipboard *getClipboardCache() const
   {
-    return m_clipboard.get();
+    return m_clipboard;
   }
 
   // Maximum clipboard size in KB, configured by the server
@@ -122,6 +119,7 @@ private:
   ButtonID mapButtonFromEvdev(ei_event *event) const;
   void onKeyEvent(ei_event *event);
   void onButtonEvent(ei_event *event);
+  void sendWheelEvents(ei_device *device, const int threshold, double dx, double dy, bool is_discrete);
   void onPointerScrollEvent(ei_event *event);
   void onPointerScrollDiscreteEvent(ei_event *event);
   void onMotionEvent(ei_event *event);
@@ -131,7 +129,6 @@ private:
 
   void handleConnectedToEisEvent(const Event &event);
   void handlePortalSessionClosed();
-  void onEisDisconnected();
   void ensureEmulating() const;
   void stopEmulating() const;
   void cancelIdleEmulationTimer() const;
@@ -149,7 +146,7 @@ private:
   IEventQueue *m_events = nullptr;
 
   // keyboard stuff
-  std::unique_ptr<EiKeyState> m_keyState;
+  EiKeyState *m_keyState = nullptr;
 
   KeyID m_lastPressed = kKeyNone;
 
@@ -157,8 +154,8 @@ private:
   std::bitset<NumButtonIDs> m_buttons;
 
   // clipboard stuff
-  std::unique_ptr<EiClipboard> m_clipboard;
-  std::atomic<size_t> m_maximumClipboardSize = INT_MAX;
+  EiClipboard *m_clipboard = nullptr;
+  size_t m_maximumClipboardSize = INT_MAX;
 
   std::vector<ei_device *> m_eiDevices;
 
@@ -178,9 +175,7 @@ private:
   // Chosen empirically on one machine in 2026-06; not derived from any protocol constant.
   static constexpr double s_idleEmulationTimeout = 4.0;
 
-  // read by portal callbacks on the glib thread; m_shapeMutex guards m_x/m_y/m_w/m_h writes and cross-thread reads
-  std::atomic<std::uint32_t> m_activeSides = 0;
-  mutable std::mutex m_shapeMutex;
+  std::uint32_t m_activeSides = 0;
   std::uint32_t m_x = 0;
   std::uint32_t m_y = 0;
   std::uint32_t m_w = 0;
@@ -192,20 +187,17 @@ private:
 
   // server: last pointer position
   // client: position sent before enter()
-  // server: also warped by portal activation on the glib thread
-  std::atomic<std::int32_t> m_cursorX = 0;
-  std::atomic<std::int32_t> m_cursorY = 0;
+  std::int32_t m_cursorX = 0;
+  std::int32_t m_cursorY = 0;
 
   double m_bufferDX = 0;
   double m_bufferDY = 0;
 
   mutable std::mutex m_mutex;
 
-  std::unique_ptr<PortalRemoteDesktop> m_portalRemoteDesktop;
-  std::unique_ptr<PortalInputCapture> m_portalInputCapture;
-#ifdef HAVE_LIBPORTAL_SHORTCUTS
-  std::unique_ptr<PortalGlobalShortcuts> m_portalGlobalShortcuts;
-#endif
+  PortalRemoteDesktop *m_portalRemoteDesktop = nullptr;
+  PortalInputCapture *m_portalInputCapture = nullptr;
+  PortalGlobalShortcuts *m_portalGlobalShortcuts = nullptr;
 
   bool m_activated = false;
 

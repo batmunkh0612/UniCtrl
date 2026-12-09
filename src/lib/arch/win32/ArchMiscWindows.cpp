@@ -127,6 +127,15 @@ void ArchMiscWindows::closeKey(HKEY key)
   RegCloseKey(key);
 }
 
+void ArchMiscWindows::deleteKey(HKEY key, const TCHAR *name)
+{
+  assert(key != nullptr);
+  assert(name != nullptr);
+  if (key == nullptr || name == nullptr)
+    return;
+  RegDeleteKey(key, name);
+}
+
 ArchMiscWindows::EValueType ArchMiscWindows::typeOfValue(HKEY key, const TCHAR *name)
 {
   DWORD type;
@@ -149,16 +158,12 @@ ArchMiscWindows::EValueType ArchMiscWindows::typeOfValue(HKEY key, const TCHAR *
   }
 }
 
-void ArchMiscWindows::setValue(HKEY key, const TCHAR *name, const std::wstring &value)
+void ArchMiscWindows::setValue(HKEY key, const TCHAR *name, const std::string &value)
 {
   if (key == nullptr) {
     throw std::invalid_argument("Registry key cannot be nullptr");
   }
-  // REG_SZ is UTF-16 here, and its size is in bytes, terminator included.
-  RegSetValueEx(
-      key, name, 0, REG_SZ, reinterpret_cast<const BYTE *>(value.c_str()),
-      static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t))
-  );
+  RegSetValueEx(key, name, 0, REG_SZ, reinterpret_cast<const BYTE *>(value.c_str()), (DWORD)value.size() + 1);
 }
 
 void ArchMiscWindows::setValue(HKEY key, const TCHAR *name, DWORD value)
@@ -169,26 +174,44 @@ void ArchMiscWindows::setValue(HKEY key, const TCHAR *name, DWORD value)
   RegSetValueEx(key, name, 0, REG_DWORD, reinterpret_cast<CONST BYTE *>(&value), sizeof(DWORD));
 }
 
-std::wstring ArchMiscWindows::readValueString(HKEY key, const TCHAR *name)
+std::wstring ArchMiscWindows::readBinaryOrString(HKEY key, const TCHAR *name, DWORD type)
 {
-  DWORD type = 0;
+  // get the size of the string
+  DWORD actualType;
   DWORD size = 0;
-  if (RegQueryValueEx(key, name, 0, &type, nullptr, &size) != ERROR_SUCCESS || type != REG_SZ || size == 0) {
+  LONG result = RegQueryValueEx(key, name, 0, &actualType, nullptr, &size);
+  if (result != ERROR_SUCCESS || actualType != type) {
     return std::wstring();
   }
 
-  // The size is in bytes, and the stored value need not be terminated, so there is room for one more character.
-  std::wstring value(size / sizeof(wchar_t) + 1, L'\0');
-  size = static_cast<DWORD>(value.size() * sizeof(wchar_t));
-  if (RegQueryValueEx(key, name, 0, &type, reinterpret_cast<BYTE *>(value.data()), &size) != ERROR_SUCCESS ||
-      type != REG_SZ) {
+  // if zero size then return empty string
+  if (size == 0) {
     return std::wstring();
   }
-  value.resize(size / sizeof(wchar_t));
-  while (!value.empty() && value.back() == L'\0') {
-    value.pop_back();
+
+  // allocate space
+  wchar_t *buffer = new wchar_t[size];
+
+  // read it
+  result = RegQueryValueEx(key, name, 0, &actualType, reinterpret_cast<BYTE *>(buffer), &size);
+  if (result != ERROR_SUCCESS || actualType != type) {
+    delete[] buffer;
+    return std::wstring();
   }
+
+  // clean up and return value
+  if (type == REG_SZ && buffer[size - 1] == '\0') {
+    // don't include terminating nul;  std::string will add one.
+    --size;
+  }
+  std::wstring value(buffer, size);
+  delete[] buffer;
   return value;
+}
+
+std::wstring ArchMiscWindows::readValueString(HKEY key, const TCHAR *name)
+{
+  return readBinaryOrString(key, name, REG_SZ);
 }
 
 DWORD
@@ -358,6 +381,22 @@ void ArchMiscWindows::setInstanceWin32(HINSTANCE instance)
 {
   assert(instance != nullptr);
   s_instanceWin32 = instance;
+}
+
+std::wstring ArchMiscWindows::getActiveDesktopName()
+{
+  HDESK desk = OpenInputDesktop(0, TRUE, GENERIC_READ);
+  if (desk == nullptr) {
+    LOG_ERR("could not open input desktop");
+    throw std::runtime_error(windowsErrorToString(GetLastError()));
+  }
+
+  DWORD size;
+  GetUserObjectInformation(desk, UOI_NAME, nullptr, 0, &size);
+  auto *name = (TCHAR *)alloca(size + sizeof(TCHAR));
+  GetUserObjectInformation(desk, UOI_NAME, name, size, &size);
+  CloseDesktop(desk);
+  return name;
 }
 
 HMODULE ArchMiscWindows::findLoadedModule(std::array<const char *, 2> moduleNames)

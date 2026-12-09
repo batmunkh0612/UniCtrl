@@ -8,11 +8,11 @@
 
 #include "platform/EiScreen.h"
 
-#include "arch/unix/XArchUnix.h"
 #include "base/IEventQueue.h"
 #include "base/Log.h"
 #include "common/Constants.h"
 #include "common/Settings.h"
+#include "deskflow/App.h"
 #include "deskflow/IScreen.h"
 #include "deskflow/OptionTypes.h"
 #include "platform/EiClipboard.h"
@@ -27,7 +27,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <unistd.h>
-#include <utility>
 #include <vector>
 
 // Values are in fractional wheel-click units (1.0 == one full 120-unit click) for trackpad
@@ -37,23 +36,6 @@ struct ScrollRemainder
   double x;
   double y;
 };
-
-// libei device user data owns the remainder, so it lives exactly as long as we track the device
-static ScrollRemainder &scrollRemainder(ei_device *device)
-{
-  auto *remainder = static_cast<ScrollRemainder *>(ei_device_get_user_data(device));
-  if (!remainder) {
-    remainder = new ScrollRemainder();
-    ei_device_set_user_data(device, remainder);
-  }
-  return *remainder;
-}
-
-static void freeScrollRemainder(ei_device *device)
-{
-  delete static_cast<ScrollRemainder *>(ei_device_get_user_data(device));
-  ei_device_set_user_data(device, nullptr);
-}
 
 namespace deskflow {
 
@@ -66,7 +48,7 @@ EiScreen::EiScreen(bool isPrimary, IEventQueue *events, bool usePortal)
       m_isOnScreen{isPrimary}
 {
   initEi();
-  m_keyState = std::make_unique<EiKeyState>(this, events);
+  m_keyState = new EiKeyState(this, events);
   // install event handlers
   m_events->addHandler(EventTypes::System, m_events->getSystemTarget(), [this](const auto &e) {
     handleSystemEvent(e);
@@ -78,26 +60,26 @@ EiScreen::EiScreen(bool isPrimary, IEventQueue *events, bool usePortal)
     });
     if (isPrimary) {
       // Portal input capture manages its own clipboard
-      m_portalInputCapture = std::make_unique<PortalInputCapture>(this, m_events);
+      m_portalInputCapture = new PortalInputCapture(this, m_events);
 #ifdef HAVE_LIBPORTAL_SHORTCUTS
-      m_portalGlobalShortcuts = std::make_unique<PortalGlobalShortcuts>(this, m_events);
+      m_portalGlobalShortcuts = new PortalGlobalShortcuts(this, m_events);
 #endif
     } else {
       m_events->addHandler(EventTypes::EISessionClosed, getEventTarget(), [this](const auto &) {
         handlePortalSessionClosed();
       });
-      m_portalRemoteDesktop = std::make_unique<PortalRemoteDesktop>(this, m_events);
+      m_portalRemoteDesktop = new PortalRemoteDesktop(this, m_events);
       // Create clipboard for remote desktop (secondary screen)
-      m_clipboard = std::make_unique<EiClipboard>(kClipboardClipboard);
+      m_clipboard = new EiClipboard(kClipboardClipboard);
     }
   } else {
     // Note: socket backend does not support reconnections
     if (auto rc = ei_setup_backend_socket(m_ei, nullptr); rc != 0) {
-      LOG_ERR("ei init error: %s", errorToString(-rc).c_str());
+      LOG_ERR("ei init error: %s", strerror(-rc));
       throw std::runtime_error("failed to init ei context");
     }
     // Create clipboard for socket backend
-    m_clipboard = std::make_unique<EiClipboard>(kClipboardClipboard);
+    m_clipboard = new EiClipboard(kClipboardClipboard);
   }
 
   // disable sleep if the flag is set
@@ -115,15 +97,14 @@ EiScreen::~EiScreen()
 
   cleanupEi();
 
-  // keep the old teardown order: the key state and portal objects point back at this screen
-  m_keyState.reset();
+  delete m_keyState;
+  delete m_clipboard;
+
 #ifdef HAVE_LIBPORTAL_SHORTCUTS
-  m_portalGlobalShortcuts.reset();
+  delete m_portalGlobalShortcuts;
 #endif
-  m_portalInputCapture.reset();
-  // stops the glib thread that serves selection transfers from m_clipboard
-  m_portalRemoteDesktop.reset();
-  m_clipboard.reset();
+  delete m_portalInputCapture;
+  delete m_portalRemoteDesktop;
 }
 
 void EiScreen::eiLogEvent(ei_log_priority priority, const char *message) const
@@ -168,7 +149,8 @@ void EiScreen::initEi()
 void EiScreen::cleanupEi()
 {
   for (auto device : m_eiDevices) {
-    freeScrollRemainder(device);
+    delete static_cast<ScrollRemainder *>(ei_device_get_user_data(device));
+    ei_device_set_user_data(device, nullptr);
   }
 
   if (m_eiPointer) {
@@ -201,7 +183,7 @@ bool EiScreen::getClipboard(ClipboardID id, IClipboard *clipboard) const
     if (!sourceClipboard) {
       return false;
     }
-    return sourceClipboard->copyTo(clipboard);
+    return IClipboard::copy(clipboard, sourceClipboard);
   }
 
   // Otherwise use our own clipboard
@@ -209,12 +191,11 @@ bool EiScreen::getClipboard(ClipboardID id, IClipboard *clipboard) const
     return false;
   }
 
-  return m_clipboard->copyTo(clipboard);
+  return IClipboard::copy(clipboard, m_clipboard);
 }
 
 void EiScreen::getShape(int32_t &x, int32_t &y, int32_t &w, int32_t &h) const
 {
-  std::scoped_lock lock{m_shapeMutex};
   x = m_x;
   y = m_y;
   w = m_w;
@@ -229,6 +210,8 @@ void EiScreen::getCursorPos(int32_t &x, int32_t &y) const
 
 void EiScreen::reconfigure(uint32_t activeSides)
 {
+  const static auto sidesText = sidesMaskToString(activeSides);
+  LOG_DEBUG("active sides: %s (0x%02x)", sidesText.c_str(), activeSides);
   m_activeSides = activeSides;
 }
 
@@ -300,16 +283,12 @@ void EiScreen::updatePortalGlobalShortcuts()
 
 void EiScreen::fakeInputBegin()
 {
-  // synthesized input is not told apart from user input on this platform
-  static bool s_logged = false;
-  if (!std::exchange(s_logged, true)) {
-    LOG_DEBUG("suppressing synthesized input on the primary screen is not supported");
-  }
+  // FIXME -- not implemented
 }
 
 void EiScreen::fakeInputEnd()
 {
-  // nothing to undo, see fakeInputBegin()
+  // FIXME -- not implemented
 }
 
 std::int32_t EiScreen::getJumpZoneSize() const
@@ -328,7 +307,6 @@ bool EiScreen::isAnyMouseButtonDown(uint32_t &buttonID) const
 
 void EiScreen::getCursorCenter(int32_t &x, int32_t &y) const
 {
-  std::scoped_lock lock{m_shapeMutex};
   x = m_x + m_w / 2;
   y = m_y + m_h / 2;
 }
@@ -480,7 +458,7 @@ void EiScreen::enter()
     // while the cursor sits here with no relayed activity.
     fakeMouseMove(m_cursorX, m_cursorY);
   } else if (m_isPrimary) {
-    LOG_DEBUG("releasing input capture at x=%i y=%i", m_cursorX.load(), m_cursorY.load());
+    LOG_DEBUG("releasing input capture at x=%i y=%i", m_cursorX, m_cursorY);
     m_portalInputCapture->release(m_cursorX, m_cursorY);
     // no more button events once capture is released, so drop any held state
     updateButtons();
@@ -509,11 +487,11 @@ bool EiScreen::setClipboard(ClipboardID id, const IClipboard *clipboard)
 
   // If using portal input capture, set clipboard there
   if (m_portalInputCapture) {
-    EiClipboard *targetClipboard = m_portalInputCapture->getClipboard(id);
+    IClipboard *targetClipboard = m_portalInputCapture->getClipboard(id);
     if (!targetClipboard) {
       return false;
     }
-    return targetClipboard->copyFrom(clipboard);
+    return IClipboard::copy(targetClipboard, clipboard);
   }
 
   // Otherwise use our own clipboard
@@ -521,7 +499,7 @@ bool EiScreen::setClipboard(ClipboardID id, const IClipboard *clipboard)
     return false;
   }
 
-  bool ok = m_clipboard->copyFrom(clipboard);
+  bool ok = IClipboard::copy(m_clipboard, clipboard);
 
   if (ok && m_portalRemoteDesktop && id == kClipboardClipboard) {
     m_portalRemoteDesktop->claimClipboard();
@@ -537,22 +515,19 @@ void EiScreen::checkClipboards()
   // Nothing to do here
 }
 
-void EiScreen::openScreensaver(bool)
+void EiScreen::openScreensaver(bool notify)
 {
-  static bool s_logged = false;
-  if (!std::exchange(s_logged, true)) {
-    LOG_DEBUG("screensaver sync is not supported with libei");
-  }
+  // FIXME
 }
 
 void EiScreen::closeScreensaver()
 {
-  // nothing to undo, see openScreensaver()
+  // FIXME
 }
 
-void EiScreen::screensaver(bool)
+void EiScreen::screensaver(bool activate)
 {
-  // see openScreensaver()
+  // FIXME
 }
 
 void EiScreen::resetOptions()
@@ -569,7 +544,7 @@ void EiScreen::setOptions(const OptionsList &options)
       if (it == options.end())
         break;
       m_maximumClipboardSize = *it;
-      LOG_DEBUG("ei screen received clipboard size limit: %zu KB", m_maximumClipboardSize.load());
+      LOG_DEBUG("ei screen received clipboard size limit: %zu KB", m_maximumClipboardSize);
     }
   }
 }
@@ -577,11 +552,6 @@ void EiScreen::setOptions(const OptionsList &options)
 bool EiScreen::isPrimary() const
 {
   return m_isPrimary;
-}
-
-bool EiScreen::needsInputFilterBeforeEnable() const
-{
-  return true;
 }
 
 void EiScreen::updateShape()
@@ -617,17 +587,14 @@ void EiScreen::updateShape()
     m_cursorY = newY + newH / 2;
     m_isShapeInitialized = true;
   } else if (changed) {
-    m_cursorX = std::clamp(m_cursorX.load(), static_cast<int32_t>(newX), static_cast<int32_t>(newX + newW - 1));
-    m_cursorY = std::clamp(m_cursorY.load(), static_cast<int32_t>(newY), static_cast<int32_t>(newY + newH - 1));
+    m_cursorX = std::clamp(m_cursorX, static_cast<int32_t>(newX), static_cast<int32_t>(newX + newW - 1));
+    m_cursorY = std::clamp(m_cursorY, static_cast<int32_t>(newY), static_cast<int32_t>(newY + newH - 1));
   }
 
-  {
-    std::scoped_lock lock{m_shapeMutex};
-    m_x = newX;
-    m_y = newY;
-    m_w = newW;
-    m_h = newH;
-  }
+  m_x = newX;
+  m_y = newY;
+  m_w = newW;
+  m_h = newH;
 
   if (changed) {
     sendEvent(EventTypes::ScreenShapeChanged, nullptr);
@@ -706,7 +673,8 @@ void EiScreen::removeDevice(struct ei_device *device)
     updateButtons();
   }
 
-  freeScrollRemainder(device);
+  delete static_cast<ScrollRemainder *>(ei_device_get_user_data(device));
+  ei_device_set_user_data(device, nullptr);
 
   for (auto it = m_eiDevices.begin(); it != m_eiDevices.end();) {
     if (*it == device) {
@@ -856,11 +824,15 @@ void EiScreen::onPointerScrollEvent(ei_event *event)
 
   LOG_VERBOSE("event: scroll (%.2f, %.2f)", dx, dy);
 
-  auto &remainder = scrollRemainder(device);
+  auto *remainder = static_cast<struct ScrollRemainder *>(ei_device_get_user_data(device));
+  if (!remainder) {
+    remainder = new ScrollRemainder();
+    ei_device_set_user_data(device, remainder);
+  }
 
   // Accumulate smooth scroll as fractional wheel clicks (1.0 == 120 units)
-  double accX = remainder.x + dx * s_wheelClicksPerPixel;
-  double accY = remainder.y + dy * s_wheelClicksPerPixel;
+  double accX = remainder->x + dx * s_wheelClicksPerPixel;
+  double accY = remainder->y + dy * s_wheelClicksPerPixel;
 
   // Only dispatch full wheel clicks. Use trunc (toward zero) not floor,
   // because floor(-0.3) == -1 which would fire a spurious click.
@@ -881,8 +853,8 @@ void EiScreen::onPointerScrollEvent(ei_event *event)
     accY -= fullClicksY;
   }
 
-  remainder.x = accX;
-  remainder.y = accY;
+  remainder->x = accX;
+  remainder->y = accY;
 }
 
 void EiScreen::onPointerScrollDiscreteEvent(ei_event *event)
@@ -899,14 +871,18 @@ void EiScreen::onPointerScrollDiscreteEvent(ei_event *event)
 
   // accumulate fractional ticks, then emit 120 units at a time
   struct ei_device *device = ei_event_get_device(event);
-  auto &remainder = scrollRemainder(device);
+  auto *remainder = static_cast<struct ScrollRemainder *>(ei_device_get_user_data(device));
+  if (!remainder) {
+    remainder = new ScrollRemainder();
+    ei_device_set_user_data(device, remainder);
+  }
 
-  double ax = remainder.x + dx;
-  double ay = remainder.y + dy;
+  double ax = remainder->x + dx;
+  double ay = remainder->y + dy;
   auto cx = static_cast<int32_t>(ax / s_scrollDelta) * s_scrollDelta;
   auto cy = static_cast<int32_t>(ay / s_scrollDelta) * s_scrollDelta;
-  remainder.x = ax - cx;
-  remainder.y = ay - cy;
+  remainder->x = ax - cx;
+  remainder->y = ay - cy;
 
   // libei and deskflow seem to use opposite directions, so we have
   // to send the opposite of the value reported by EI if we want to
@@ -927,7 +903,7 @@ void EiScreen::onMotionEvent(ei_event *event)
   }
 
   if (m_isOnScreen) {
-    LOG_DEBUG("event: motion on primary x=%i y=%i", m_cursorX.load(), m_cursorY.load());
+    LOG_DEBUG("event: motion on primary x=%i y=%i", m_cursorX, m_cursorY);
     sendEvent(EventTypes::PrimaryScreenMotionOnPrimary, MotionInfo::alloc(m_cursorX, m_cursorY));
     if (m_portalInputCapture->isActive()) {
       m_portalInputCapture->release();
@@ -958,7 +934,7 @@ void EiScreen::handleConnectedToEisEvent(const Event &event)
 
   auto rc = ei_setup_backend_fd(m_ei, fd);
   if (rc != 0) {
-    LOG_WARN("failed to set up ei: %s", errorToString(-rc).c_str());
+    LOG_WARN("failed to set up ei: %s", strerror(-rc));
   }
 }
 
@@ -969,27 +945,6 @@ void EiScreen::handlePortalSessionClosed()
   LOG_DEBUG("eis screen handling portal session closed");
   cleanupEi();
   initEi();
-}
-
-void EiScreen::onEisDisconnected()
-{
-  // We're using libei which emulates the various seat/device remove events
-  // so by the time we get here our EiScreen should be in a neutral state.
-  //
-  // We must release the xdg-portal InputCapture in case it is still active
-  // so that the cursor is usable and not stuck on the deskflow server.
-  LOG_WARN("disconnected from eis, will afterwards commence attempt to reconnect");
-  if (m_isPrimary) {
-    LOG_DEBUG("re-allocating portal input capture connection and releasing active captures");
-    if (m_portalInputCapture) {
-      if (m_portalInputCapture->isActive()) {
-        m_portalInputCapture->release();
-      }
-      m_portalInputCapture.reset();
-      m_portalInputCapture = std::make_unique<PortalInputCapture>(this, this->m_events);
-    }
-  }
-  this->handlePortalSessionClosed();
 }
 
 void EiScreen::handleSystemEvent(const Event &)
@@ -1037,7 +992,23 @@ void EiScreen::handleSystemEvent(const Event &)
       }
       break;
     case EI_EVENT_DISCONNECT:
-      onEisDisconnected();
+      // We're using libei which emulates the various seat/device remove events
+      // so by the time we get here our EiScreen should be in a neutral state.
+      //
+      // We must release the xdg-portal InputCapture in case it is still active
+      // so that the cursor is usable and not stuck on the deskflow server.
+      LOG_WARN("disconnected from eis, will afterwards commence attempt to reconnect");
+      if (m_isPrimary) {
+        LOG_DEBUG("re-allocating portal input capture connection and releasing active captures");
+        if (m_portalInputCapture) {
+          if (m_portalInputCapture->isActive()) {
+            m_portalInputCapture->release();
+          }
+          delete m_portalInputCapture;
+          m_portalInputCapture = new PortalInputCapture(this, this->m_events);
+        }
+      }
+      this->handlePortalSessionClosed();
       break;
     case EI_EVENT_DEVICE_PAUSED:
       LOG_DEBUG("device %s is paused", ei_device_get_name(device));
@@ -1111,7 +1082,7 @@ void EiScreen::updateButtons()
 
 IKeyState *EiScreen::getKeyState() const
 {
-  return m_keyState.get();
+  return m_keyState;
 }
 
 std::string EiScreen::getSecureInputApp() const

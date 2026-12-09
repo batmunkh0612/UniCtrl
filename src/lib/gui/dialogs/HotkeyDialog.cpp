@@ -15,7 +15,7 @@ HotkeyDialog::HotkeyDialog(QWidget *parent, Hotkey &hotkey)
 {
   ui->setupUi(this);
 
-  ui->keySequenceWidgetHotkey->setText(m_Hotkey.text());
+  ui->m_pKeySequenceWidgetHotkey->setText(m_Hotkey.text());
 }
 
 HotkeyDialog::~HotkeyDialog() = default;
@@ -31,5 +31,5 @@ void HotkeyDialog::accept()
 
 const KeySequenceWidget *HotkeyDialog::sequenceWidget() const
 {
-  return ui->keySequenceWidgetHotkey;
+  return ui->m_pKeySequenceWidgetHotkey;
 }

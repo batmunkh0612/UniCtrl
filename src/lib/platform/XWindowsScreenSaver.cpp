@@ -103,9 +103,10 @@ XWindowsScreenSaver::~XWindowsScreenSaver()
   }
 }
 
-void XWindowsScreenSaver::detachDisplay()
+void XWindowsScreenSaver::destroy()
 {
   m_display = nullptr;
+  delete this;
 }
 
 bool XWindowsScreenSaver::handleXEvent(const XEvent *xevent)
@@ -289,7 +290,7 @@ bool XWindowsScreenSaver::findXScreenSaver()
 
 void XWindowsScreenSaver::setXScreenSaver(Window window)
 {
-  LOG_DEBUG("xscreensaver window: 0x%08lx", window);
+  LOG_DEBUG("xscreensaver window: 0x%08x", window);
 
   // save window
   m_xscreensaver = window;
@@ -331,7 +332,7 @@ bool XWindowsScreenSaver::isXScreenSaver(Window w) const
 void XWindowsScreenSaver::setXScreenSaverActive(bool activated)
 {
   if (m_xscreensaverActive != activated) {
-    LOG_DEBUG("xscreensaver %s on window 0x%08lx", activated ? "activated" : "deactivated", m_xscreensaver);
+    LOG_DEBUG("xscreensaver %s on window 0x%08x", activated ? "activated" : "deactivated", m_xscreensaver);
     m_xscreensaverActive = activated;
 
     // if screen saver was activated forcefully (i.e. against
@@ -363,7 +364,7 @@ void XWindowsScreenSaver::sendXScreenSaverCommand(Atom cmd, long arg1, long arg2
   event.xclient.data.l[3] = 0;
   event.xclient.data.l[4] = 0;
 
-  LOG_DEBUG("send xscreensaver command: %ld %ld %ld", static_cast<long>(cmd), arg1, arg2);
+  LOG_DEBUG("send xscreensaver command: %d %d %d", (long)cmd, arg1, arg2);
   bool error = false;
   {
     XWindowsUtil::ErrorLock lock(m_display, &error);

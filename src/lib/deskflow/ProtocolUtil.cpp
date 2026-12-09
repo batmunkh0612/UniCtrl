@@ -11,47 +11,116 @@
 #include "deskflow/DeskflowException.h"
 #include "deskflow/ProtocolTypes.h"
 #include "io/IStream.h"
-
 #include <array>
+#include <iterator>
 
-using deskflow::protocol::FormatArg;
-using deskflow::protocol::FormatSpec;
-
-namespace {
-
-void appendInt(std::vector<uint8_t> &buffer, uint32_t value, size_t size)
-{
-  for (auto shift = static_cast<int>(size - 1) * 8; shift >= 0; shift -= 8) {
-    buffer.push_back(static_cast<uint8_t>((value >> shift) & 0xffU));
-  }
-}
-
-template <typename T> void appendVector(std::vector<uint8_t> &buffer, const std::vector<T> &values)
-{
-  appendInt(buffer, static_cast<uint32_t>(values.size()), sizeof(uint32_t));
-  for (const auto value : values) {
-    appendInt(buffer, value, sizeof(T));
-  }
-}
-
-} // namespace
+#include <cstring>
+#include <vector>
 
 //
 // ProtocolUtil
 //
 
-void ProtocolUtil::write(deskflow::IStream *stream, const char *fmt, const std::vector<uint8_t> &buffer)
+namespace {
+
+void writeInt(uint32_t Value, uint32_t Length, std::vector<uint8_t> &Buffer)
+{
+  switch (Length) {
+  case 1:
+    Buffer.push_back(static_cast<uint8_t>(Value & 0xffU));
+    break;
+  case 4:
+    Buffer.push_back(static_cast<uint8_t>((Value >> 24U) & 0xffU));
+    Buffer.push_back(static_cast<uint8_t>((Value >> 16U) & 0xffU));
+    Buffer.push_back(static_cast<uint8_t>((Value >> 8U) & 0xffU));
+    Buffer.push_back(static_cast<uint8_t>(Value & 0xffU));
+    break;
+  case 2:
+    Buffer.push_back(static_cast<uint8_t>((Value >> 8U) & 0xffU));
+    Buffer.push_back(static_cast<uint8_t>(Value & 0xffU));
+    break;
+  default:
+    assert(0 && "invalid integer format length");
+    return;
+  }
+}
+
+template <typename T> void writeVectorInt(const std::vector<T> *VectorData, std::vector<uint8_t> &Buffer)
+{
+  if (VectorData) {
+    const std::vector<T> &Vector = *VectorData;
+    writeInt((uint32_t)Vector.size(), sizeof(uint32_t), Buffer);
+    for (size_t i = 0; i < Vector.size(); ++i) {
+      writeInt(Vector[i], sizeof(T), Buffer);
+    }
+  }
+}
+
+void writeString(const std::string *StringData, std::vector<uint8_t> &Buffer)
+{
+  const uint32_t len = (StringData != nullptr) ? (uint32_t)StringData->size() : 0;
+  writeInt(len, sizeof(len), Buffer);
+  if (len != 0) {
+    std::copy(StringData->begin(), StringData->end(), std::back_inserter(Buffer));
+  }
+}
+
+} // namespace
+
+void ProtocolUtil::writef(deskflow::IStream *stream, const char *fmt, ...)
 {
   assert(stream != nullptr);
+  assert(fmt != nullptr);
   LOG_VERBOSE("writef(%s)", fmt);
 
-  if (buffer.empty()) {
+  va_list args;
+  va_start(args, fmt);
+  auto size = getLength(fmt, args);
+  va_end(args);
+  va_start(args, fmt);
+  vwritef(stream, fmt, size, args);
+  va_end(args);
+}
+
+bool ProtocolUtil::readf(deskflow::IStream *stream, const char *fmt, ...)
+{
+  bool result = false;
+
+  if (stream && fmt) {
+    LOG_VERBOSE("readf(%s)", fmt);
+    va_list args;
+    va_start(args, fmt);
+    try {
+      vreadf(stream, fmt, args);
+      result = true;
+    } catch (IOException &) {
+      result = false;
+    } catch (const std::bad_alloc &) {
+      result = false;
+    }
+    va_end(args);
+  }
+
+  return result;
+}
+
+void ProtocolUtil::vwritef(deskflow::IStream *stream, const char *fmt, uint32_t size, va_list args)
+{
+  assert(stream != nullptr);
+  assert(fmt != nullptr);
+
+  // done if nothing to write
+  if (size == 0) {
     return;
   }
 
-  const auto size = static_cast<uint32_t>(buffer.size());
+  // fill buffer
+  std::vector<uint8_t> Buffer;
+  writef(Buffer, fmt, args);
+
   try {
-    stream->write(buffer.data(), size);
+    // write buffer
+    stream->write(Buffer.data(), size);
     LOG_VERBOSE("wrote %d bytes", size);
   } catch (const BaseException &exception) {
     LOG_VERBOSE("exception <%s> during wrote %d bytes into stream", exception.what(), size);
@@ -59,41 +128,299 @@ void ProtocolUtil::write(deskflow::IStream *stream, const char *fmt, const std::
   }
 }
 
-void ProtocolUtil::writeInt(std::vector<uint8_t> &buffer, FormatArg arg, uint32_t value)
+void ProtocolUtil::vreadf(deskflow::IStream *stream, const char *fmt, va_list args)
 {
-  using enum FormatArg;
-  appendInt(buffer, value, arg == Int1 ? 1 : arg == Int2 ? 2 : 4);
-}
+  assert(stream != nullptr);
+  assert(fmt != nullptr);
 
-void ProtocolUtil::writeValue(std::vector<uint8_t> &buffer, const FormatSpec &spec, const std::string &value)
-{
-  if (spec.length == 0) {
-    appendInt(buffer, static_cast<uint32_t>(value.size()), sizeof(uint32_t));
-  } else if (value.size() != spec.length) {
-    throw std::invalid_argument("fixed length protocol string has the wrong length");
+  // begin scanning
+  while (*fmt) {
+    if (*fmt == '%') {
+      // format specifier.  determine argument size.
+      ++fmt;
+      auto len = eatLength(&fmt);
+      switch (*fmt) {
+      case 'i': {
+        void *destination = va_arg(args, void *);
+        switch (len) {
+        case 1:
+          // 1 byte integer
+          *static_cast<uint8_t *>(destination) = read1ByteInt(stream);
+          break;
+        case 2:
+          // 2 byte integer
+          *static_cast<uint16_t *>(destination) = read2BytesInt(stream);
+          break;
+        case 4:
+          // 4 byte integer
+          *static_cast<uint32_t *>(destination) = read4BytesInt(stream);
+          break;
+        default:
+          // the length is wrong
+          LOG_ERR("read: length to be read is wrong: '%d' should be 1,2, or 4", len);
+          assert(false); // assert for debugging
+          break;
+        }
+        break;
+      }
+
+      case 'I': {
+        void *destination = va_arg(args, void *);
+        switch (len) {
+        case 1:
+          // 1 byte integer
+          readVector1ByteInt(stream, *static_cast<std::vector<uint8_t> *>(destination));
+          break;
+        case 2:
+          // 2 byte integer
+          readVector2BytesInt(stream, *static_cast<std::vector<uint16_t> *>(destination));
+          break;
+        case 4:
+          // 4 byte integer
+          readVector4BytesInt(stream, *static_cast<std::vector<uint32_t> *>(destination));
+          break;
+        default:
+          // the length is wrong
+          LOG_ERR("read: length to be read is wrong: '%d' should be 1,2, or 4", len);
+          assert(false); // assert for debugging
+          break;
+        }
+        break;
+      }
+
+      case 's': {
+        std::string *destination = va_arg(args, std::string *);
+
+        if (len > PROTOCOL_MAX_STRING_LENGTH) {
+          LOG_ERR("read: string length exceeds maximum allowed size: %u", len);
+          throw BadClientException("Too long message received");
+        }
+
+        readBytes(stream, len, destination);
+        break;
+      }
+
+      case '%':
+        assert(len == 0);
+        break;
+
+      default:
+        assert(0 && "invalid format specifier");
+      }
+
+      // next format character
+      ++fmt;
+    } else {
+      // read next character
+      char buffer[1];
+      read(stream, buffer, 1);
+
+      // verify match
+      if (buffer[0] != *fmt) {
+        LOG_VERBOSE("readf: format mismatch: %c vs %c", *fmt, buffer[0]);
+        throw XIOReadMismatch();
+      }
+
+      // next format character
+      ++fmt;
+    }
   }
-  buffer.insert(buffer.end(), value.begin(), value.end());
 }
 
-void ProtocolUtil::writeValue(std::vector<uint8_t> &buffer, const FormatSpec &, const std::vector<uint8_t> &value)
+uint32_t ProtocolUtil::getLength(const char *fmt, va_list args)
 {
-  appendVector(buffer, value);
+  uint32_t n = 0;
+  while (*fmt) {
+    if (*fmt == '%') {
+      // format specifier.  determine argument size.
+      ++fmt;
+      auto len = eatLength(&fmt);
+      switch (*fmt) {
+      case 'i':
+        assert(len == 1 || len == 2 || len == 4);
+        (void)va_arg(args, uint32_t);
+        break;
+
+      case 'I':
+        assert(len == 1 || len == 2 || len == 4);
+        switch (len) {
+        case 1:
+          len = (uint32_t)(va_arg(args, std::vector<uint8_t> *))->size() + 4;
+          break;
+
+        case 2:
+          len = 2 * (uint32_t)(va_arg(args, std::vector<uint16_t> *))->size() + 4;
+          break;
+
+        case 4:
+          len = 4 * (uint32_t)(va_arg(args, std::vector<uint32_t> *))->size() + 4;
+          break;
+
+        default:
+          LOG_ERR("format specifier %%I%d has invalid length", len);
+          break;
+        }
+        break;
+
+      case 's':
+        assert(len == 0);
+        len = (uint32_t)(va_arg(args, std::string *))->size() + 4;
+        break;
+
+      case 'S':
+        assert(len == 0);
+        len = va_arg(args, uint32_t) + 4;
+        break;
+
+      case '%':
+        assert(len == 0);
+        len = 1;
+        break;
+
+      default:
+        assert(0 && "invalid format specifier");
+      }
+
+      // accumulate size
+      n += len;
+      ++fmt;
+    } else {
+      // regular character
+      ++n;
+      ++fmt;
+    }
+  }
+  return n;
 }
 
-void ProtocolUtil::writeValue(std::vector<uint8_t> &buffer, const FormatSpec &, const std::vector<uint16_t> &value)
+void ProtocolUtil::writef(std::vector<uint8_t> &buffer, const char *fmt, va_list args)
 {
-  appendVector(buffer, value);
+  while (*fmt) {
+    if (*fmt == '%') {
+      // format specifier.  determine argument size.
+      ++fmt;
+      auto len = eatLength(&fmt);
+      switch (*fmt) {
+      case 'i': {
+        const uint32_t v = va_arg(args, uint32_t);
+        writeInt(v, len, buffer);
+        break;
+      }
+
+      case 'I': {
+        switch (len) {
+        case 1: {
+          // 1 byte integers
+          const std::vector<uint8_t> *list = va_arg(args, const std::vector<uint8_t> *);
+          writeVectorInt(list, buffer);
+          break;
+        }
+
+        case 2: {
+          // 2 byte integers
+          const std::vector<uint16_t> *list = va_arg(args, const std::vector<uint16_t> *);
+          writeVectorInt(list, buffer);
+          break;
+        }
+
+        case 4: {
+          // 4 byte integers
+          const std::vector<uint32_t> *list = va_arg(args, const std::vector<uint32_t> *);
+          writeVectorInt(list, buffer);
+          break;
+        }
+
+        default:
+          assert(0 && "invalid integer vector format length");
+          return;
+        }
+        break;
+      }
+
+      case 's': {
+        assert(len == 0);
+        const std::string *src = va_arg(args, std::string *);
+        writeString(src, buffer);
+        break;
+      }
+
+      case 'S': {
+        assert(len == 0);
+        const uint32_t len = va_arg(args, uint32_t);
+        const uint8_t *src = va_arg(args, uint8_t *);
+        writeInt(len, sizeof(len), buffer);
+        std::copy(src, src + len, std::back_inserter(buffer));
+        break;
+      }
+
+      case '%':
+        assert(len == 0);
+        buffer.push_back('%');
+        break;
+
+      default:
+        assert(0 && "invalid format specifier");
+      }
+
+      // next format character
+      ++fmt;
+    } else {
+      // copy regular character
+      buffer.push_back(*fmt++);
+    }
+  }
 }
 
-void ProtocolUtil::writeValue(std::vector<uint8_t> &buffer, const FormatSpec &, const std::vector<uint32_t> &value)
+uint32_t ProtocolUtil::eatLength(const char **pfmt)
 {
-  appendVector(buffer, value);
+  const char *fmt = *pfmt;
+  uint32_t n = 0;
+  for (;;) {
+    uint32_t d;
+    switch (*fmt) {
+    case '0':
+      d = 0;
+      break;
+    case '1':
+      d = 1;
+      break;
+    case '2':
+      d = 2;
+      break;
+    case '3':
+      d = 3;
+      break;
+    case '4':
+      d = 4;
+      break;
+    case '5':
+      d = 5;
+      break;
+    case '6':
+      d = 6;
+      break;
+    case '7':
+      d = 7;
+      break;
+    case '8':
+      d = 8;
+      break;
+    case '9':
+      d = 9;
+      break;
+    default:
+      *pfmt = fmt;
+      return n;
+    }
+    n = 10 * n + d;
+    ++fmt;
+  }
 }
 
 void ProtocolUtil::read(deskflow::IStream *stream, void *vbuffer, uint32_t count)
 {
   assert(stream != nullptr);
-  assert(vbuffer != nullptr || count == 0);
+  assert(vbuffer != nullptr);
 
   auto *buffer = static_cast<uint8_t *>(vbuffer);
   while (count > 0) {
@@ -112,34 +439,71 @@ void ProtocolUtil::read(deskflow::IStream *stream, void *vbuffer, uint32_t count
   }
 }
 
-void ProtocolUtil::readLiteral(deskflow::IStream *stream, std::string_view literal)
+uint8_t ProtocolUtil::read1ByteInt(deskflow::IStream *stream)
 {
-  for (const char expected : literal) {
-    char actual = 0;
-    read(stream, &actual, 1);
-    if (actual != expected) {
-      LOG_VERBOSE("readf: format mismatch: %c vs %c", expected, actual);
-      throw XIOReadMismatch();
-    }
+  const uint32_t BufferSize = 1;
+  std::array<uint8_t, 1> buffer = {};
+  read(stream, buffer.data(), BufferSize);
+
+  uint8_t Result = buffer[0];
+  LOG_VERBOSE("readf: read 1 byte integer: %d (0x%x)", Result, Result);
+
+  return Result;
+}
+
+uint16_t ProtocolUtil::read2BytesInt(deskflow::IStream *stream)
+{
+  const uint32_t BufferSize = 2;
+  std::array<uint8_t, BufferSize> buffer = {};
+  read(stream, buffer.data(), BufferSize);
+
+  auto Result = static_cast<uint16_t>((static_cast<uint16_t>(buffer[0]) << 8) | static_cast<uint16_t>(buffer[1]));
+  LOG_VERBOSE("readf: read 2 byte integer: %d (0x%x)", Result, Result);
+
+  return Result;
+}
+
+uint32_t ProtocolUtil::read4BytesInt(deskflow::IStream *stream)
+{
+  const int BufferSize = 4;
+  std::array<uint8_t, BufferSize> buffer = {};
+  read(stream, buffer.data(), BufferSize);
+
+  uint32_t Result = (static_cast<uint32_t>(buffer[0]) << 24) | (static_cast<uint32_t>(buffer[1]) << 16) |
+                    (static_cast<uint32_t>(buffer[2]) << 8) | (static_cast<uint32_t>(buffer[3]));
+
+  LOG_VERBOSE("readf: read 4 byte integer: %d (0x%x)", Result, Result);
+
+  return Result;
+}
+
+void ProtocolUtil::readVector1ByteInt(deskflow::IStream *stream, std::vector<uint8_t> &destination)
+{
+  auto size = readVectorSize(stream);
+  for (auto i = 0; i < size; ++i) {
+    destination.push_back(read1ByteInt(stream));
   }
 }
 
-uint32_t ProtocolUtil::readInt(deskflow::IStream *stream, size_t size)
+void ProtocolUtil::readVector2BytesInt(deskflow::IStream *stream, std::vector<uint16_t> &destination)
 {
-  std::array<uint8_t, 4> buffer = {};
-  read(stream, buffer.data(), static_cast<uint32_t>(size));
-
-  uint32_t result = 0;
-  for (size_t i = 0; i < size; ++i) {
-    result = (result << 8) | buffer[i];
+  auto size = readVectorSize(stream);
+  for (auto i = 0; i < size; ++i) {
+    destination.push_back(read2BytesInt(stream));
   }
-  LOG_VERBOSE("readf: read %d byte integer: %d (0x%x)", static_cast<int>(size), result, result);
-  return result;
+}
+
+void ProtocolUtil::readVector4BytesInt(deskflow::IStream *stream, std::vector<uint32_t> &destination)
+{
+  auto size = readVectorSize(stream);
+  for (auto i = 0; i < size; ++i) {
+    destination.push_back(read4BytesInt(stream));
+  }
 }
 
 uint32_t ProtocolUtil::readVectorSize(deskflow::IStream *stream)
 {
-  auto size = readInt(stream, sizeof(uint32_t));
+  auto size = read4BytesInt(stream);
 
   if (size > PROTOCOL_MAX_LIST_LENGTH) {
     LOG_ERR("readVectorSize: vector length exceeds maximum allowed size: %u", size);
@@ -149,40 +513,54 @@ uint32_t ProtocolUtil::readVectorSize(deskflow::IStream *stream)
   return size;
 }
 
-void ProtocolUtil::readValue(deskflow::IStream *stream, const FormatSpec &spec, std::string &value)
+void ProtocolUtil::readBytes(deskflow::IStream *stream, uint32_t len, std::string *destination)
 {
-  // a \%s string carries its length, a \%Ns string is always N bytes
-  const auto length = spec.length == 0 ? readInt(stream, sizeof(uint32_t)) : spec.length;
+  // read the string length
+  uint8_t buffer[128];
 
-  if (length > PROTOCOL_MAX_STRING_LENGTH) {
-    LOG_ERR("read: string length exceeds maximum allowed size: %u", length);
-    throw BadClientException("Too long message received");
+  // when string length is 0, this implies that the size of the string is
+  // variable and will be embedded in the stream.
+  if (len == 0) {
+    len = read4BytesInt(stream);
   }
 
-  std::string data(length, '\0');
-  read(stream, data.data(), length);
-  LOG_VERBOSE("readf: read %d byte string", length);
-  value = std::move(data);
-}
+  // use a fixed size buffer if its big enough
+  const bool useFixed = (len <= sizeof(buffer));
 
-void ProtocolUtil::readValue(deskflow::IStream *stream, const FormatSpec &, std::vector<uint8_t> &value)
-{
-  for (auto size = readVectorSize(stream); size > 0; --size) {
-    value.push_back(static_cast<uint8_t>(readInt(stream, sizeof(uint8_t))));
+  // allocate a buffer to read the data
+  uint8_t *sBuffer = buffer;
+  if (!useFixed) {
+    try {
+      sBuffer = new uint8_t[len];
+    } catch (std::bad_alloc &exception) {
+      // Added try catch due to GHSA-chfm-333q-gfpp
+      LOG_ERR("bad alloc, unable to allocate memory %d bytes", len);
+      LOG_DEBUG("bad_alloc detected: is there enough memory?");
+      throw exception;
+    }
   }
-}
 
-void ProtocolUtil::readValue(deskflow::IStream *stream, const FormatSpec &, std::vector<uint16_t> &value)
-{
-  for (auto size = readVectorSize(stream); size > 0; --size) {
-    value.push_back(static_cast<uint16_t>(readInt(stream, sizeof(uint16_t))));
+  // read the data
+  try {
+    read(stream, sBuffer, len);
+  } catch (...) {
+    if (!useFixed) {
+      delete[] sBuffer;
+    }
+    throw;
   }
-}
 
-void ProtocolUtil::readValue(deskflow::IStream *stream, const FormatSpec &, std::vector<uint32_t> &value)
-{
-  for (auto size = readVectorSize(stream); size > 0; --size) {
-    value.push_back(readInt(stream, sizeof(uint32_t)));
+  LOG_VERBOSE("readf: read %d byte string", len);
+
+  // save the data
+
+  if (destination) {
+    destination->assign((const char *)sBuffer, len);
+  }
+
+  // release the buffer
+  if (!useFixed) {
+    delete[] sBuffer;
   }
 }
 

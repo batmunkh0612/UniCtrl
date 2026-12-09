@@ -30,9 +30,6 @@ Q_SIGNALS:
 
 protected:
   void processCommand(const QString &command, const QStringList &parts) override;
-#if defined(Q_OS_WIN)
-  bool isServerTrusted(const QLocalSocket &socket) const override;
-#endif
 };
 
 } // namespace deskflow::gui::ipc

@@ -25,8 +25,8 @@ public:
   void addValidator(std::unique_ptr<IStringValidator> validator);
 
 private:
-  ValidationError *m_error = nullptr;
-  QLineEdit *m_lineEdit = nullptr;
+  ValidationError *m_pError = nullptr;
+  QLineEdit *m_pLineEdit = nullptr;
   std::vector<std::unique_ptr<IStringValidator>> m_Validators;
 
   void setError(const QString &message) const;

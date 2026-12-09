@@ -32,7 +32,7 @@ enum class KeyboardModifier : int8_t
 };
 Q_DECLARE_METATYPE(KeyboardModifier);
 
-inline QString keyboardModifierToOption(const KeyboardModifier modifier)
+static QString keyboardModifierToOption(const KeyboardModifier modifier)
 {
   using enum KeyboardModifier;
   switch (modifier) {
@@ -55,12 +55,12 @@ inline QString keyboardModifierToOption(const KeyboardModifier modifier)
   }
 }
 
-inline QString valueToKeyboardModifierOption(int modifier)
+static QString valueToKeyboardModifierOption(int modifier)
 {
   return keyboardModifierToOption(KeyboardModifier(modifier));
 }
 
-inline KeyboardModifier keyboardModifierFromString(const QString &modifier)
+static KeyboardModifier keyboardModifierFromString(const QString &modifier)
 {
   using enum KeyboardModifier;
   if (modifier.compare(kModifierNameShift, Qt::CaseInsensitive) == 0 ||
@@ -87,12 +87,12 @@ inline KeyboardModifier keyboardModifierFromString(const QString &modifier)
   return DefaultMod;
 }
 
-inline int modifierValueFromString(const QString &modifier)
+static int modifierValueFromString(const QString &modifier)
 {
   return static_cast<int>(keyboardModifierFromString(modifier));
 }
 
-inline int32_t modifierIDValueFromString(const QString &modifier)
+static int32_t modifierIDValueFromString(const QString &modifier)
 {
   auto mod = keyboardModifierToOption(keyboardModifierFromString(modifier));
   if (mod == kModifierNameShift)

@@ -10,8 +10,6 @@
 #include "deskflow/IKeyState.h"
 #include "deskflow/KeyMap.h"
 
-#include <memory>
-
 //! Core key state
 /*!
 This class provides key state services.  Subclasses must implement a few
@@ -192,7 +190,7 @@ private:
 
 private:
   // must be declared before m_keyMap. used when this class owns the key map.
-  std::unique_ptr<deskflow::KeyMap> m_keyMapPtr;
+  deskflow::KeyMap *m_keyMapPtr;
 
   // the keyboard map
   deskflow::KeyMap &m_keyMap;

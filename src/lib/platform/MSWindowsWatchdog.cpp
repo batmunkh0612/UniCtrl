@@ -13,6 +13,7 @@
 #include "base/TMethodJob.h"
 #include "common/Constants.h"
 #include "common/LogLevel.h"
+#include "deskflow/App.h"
 #include "mt/Thread.h"
 #include "platform/MSWindowsHandle.h"
 
@@ -21,12 +22,8 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
-#include <sddl.h>
 #include <shlobj.h>
 #include <tchar.h>
-
-#include <stdexcept>
-#include <vector>
 
 #include <QStringDecoder>
 
@@ -42,7 +39,7 @@ HANDLE openProcessForKill(const PROCESSENTRY32 &entry)
 
   if (_wcsicmp(entry.szExeFile, L"deskflow-client.exe") != 0 && //
       _wcsicmp(entry.szExeFile, L"deskflow-server.exe") != 0 && //
-      _wcsicmp(entry.szExeFile, L"unictrl-core.exe") != 0) {
+      _wcsicmp(entry.szExeFile, L"deskflow-core.exe") != 0) {
     return nullptr;
   }
 
@@ -63,21 +60,6 @@ HANDLE openProcessForKill(const PROCESSENTRY32 &entry)
   }
 
   return handle;
-}
-
-static std::wstring tokenUserSid(HANDLE token)
-{
-  DWORD size = 0;
-  GetTokenInformation(token, TokenUser, nullptr, 0, &size);
-  std::vector<BYTE> buffer(size);
-  LPWSTR sid = nullptr;
-  if (size == 0 || !GetTokenInformation(token, TokenUser, buffer.data(), size, &size) ||
-      !ConvertSidToStringSidW(reinterpret_cast<const TOKEN_USER *>(buffer.data())->User.Sid, &sid)) {
-    return {};
-  }
-  std::wstring result(sid);
-  LocalFree(sid);
-  return result;
 }
 
 //
@@ -126,11 +108,11 @@ MSWindowsWatchdog::duplicateProcessToken(HANDLE process, LPSECURITY_ATTRIBUTES s
   BOOL tokenRet = OpenProcessToken(process, TOKEN_ASSIGN_PRIMARY | TOKEN_ALL_ACCESS, &sourceToken);
 
   if (!tokenRet) {
-    LOG_ERR("could not open token, process handle: %p", process);
+    LOG_ERR("could not open token, process handle: %d", process);
     throw std::runtime_error(windowsErrorToString(GetLastError()));
   }
 
-  LOG_DEBUG("got token %p, duplicating", sourceToken);
+  LOG_DEBUG("got token %i, duplicating", sourceToken);
 
   HANDLE newToken;
   BOOL duplicateRet = DuplicateTokenEx(
@@ -139,12 +121,12 @@ MSWindowsWatchdog::duplicateProcessToken(HANDLE process, LPSECURITY_ATTRIBUTES s
 
   if (!duplicateRet) {
     CloseHandle(sourceToken);
-    LOG_ERR("could not duplicate token %p", sourceToken);
+    LOG_ERR("could not duplicate token %i", sourceToken);
     throw std::runtime_error(windowsErrorToString(GetLastError()));
   }
 
   CloseHandle(sourceToken);
-  LOG_DEBUG("duplicated, new token: %p", newToken);
+  LOG_DEBUG("duplicated, new token: %i", newToken);
   return newToken;
 }
 
@@ -219,7 +201,7 @@ void MSWindowsWatchdog::mainLoop(const void *)
       try {
         startProcess();
         m_startFailures = 0;
-        m_processState = m_command.empty() ? Idle : Running;
+        m_processState = Running;
       } catch (std::exception &e) { // NOSONAR - Catching all exceptions
         m_processState = handleStartError(e.what());
       } catch (...) { // NOSONAR - Catching remaining exceptions
@@ -292,10 +274,7 @@ void MSWindowsWatchdog::startProcess()
 
   m_process = std::make_unique<deskflow::platform::MSWindowsProcess>(m_command, m_outputWritePipe, m_outputWritePipe);
 
-  LOG_INFO(
-      "running command (%s): %s", m_elevateProcess ? "elevated" : "not elevated",
-      QString::fromStdWString(m_command).toUtf8().constData()
-  );
+  LOG_INFO("running command (%s): %ls", m_elevateProcess ? "elevated" : "not elevated", m_command.c_str());
 
   BOOL createRet;
   if (m_foreground) {
@@ -307,16 +286,6 @@ void MSWindowsWatchdog::startProcess()
     SECURITY_ATTRIBUTES sa;
     ZeroMemory(&sa, sizeof(SECURITY_ATTRIBUTES));
     HANDLE userToken = getUserToken(&sa, m_elevateProcess);
-
-    // A config set by a non-admin must never run as anyone else, e.g. after a user switch or logoff.
-    if (!m_ownerSid.empty() && tokenUserSid(userToken) != m_ownerSid) {
-      LOG_WARN("not starting core: console user is not the non-admin user who configured it");
-      CloseHandle(userToken);
-      m_process.reset();
-      m_command.clear();
-      m_ownerSid.clear();
-      return;
-    }
 
     // set UIAccess to fix Windows 8 GUI interaction
     DWORD uiAccess = 1;
@@ -346,21 +315,19 @@ void MSWindowsWatchdog::startProcess()
     LOG_DEBUG("started core process from watchdog");
     LOG_VERBOSE(
         "process info, session=%i, elevated=%s, command: %s", //
-        m_session.getActiveSessionId(), m_elevateProcess ? "yes" : "no",
-        QString::fromStdWString(m_command).toUtf8().constData()
+        m_session.getActiveSessionId(), m_elevateProcess ? "yes" : "no", m_command.c_str()
     );
   }
 }
 
-void MSWindowsWatchdog::setProcessConfig(const std::wstring &command, bool elevate, const std::wstring &ownerSid)
+void MSWindowsWatchdog::setProcessConfig(const std::string_view &command, bool elevate)
 {
   LOG_VERBOSE("locking process state mutex for watchdog config change");
   std::scoped_lock lock{m_processStateMutex};
 
   LOG_DEBUG("setting watchdog process config");
-  m_command = command;
+  m_command = std::wstring(command.begin(), command.end());
   m_elevateProcess = elevate;
-  m_ownerSid = ownerSid;
 
   if (m_command.empty()) {
     LOG_DEBUG("command cleared, queueing process stop");
@@ -440,10 +407,7 @@ void MSWindowsWatchdog::shutdownExistingProcesses()
   while (gotEntry) {
 
     if (HANDLE handle = openProcessForKill(entry); handle != nullptr) {
-      LOG_DEBUG(
-          "shutting down process, name=%s, pid=%lu", qUtf8Printable(QString::fromWCharArray(entry.szExeFile)),
-          entry.th32ProcessID
-      );
+      LOG_DEBUG("shutting down process, name=%s, pid=%d", entry.szExeFile, entry.th32ProcessID);
       deskflow::platform::MSWindowsProcess::shutdown(handle, entry.th32ProcessID);
       CloseHandle(handle);
     }

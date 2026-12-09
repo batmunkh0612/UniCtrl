@@ -11,7 +11,6 @@ if(APPLE)
   )
 endif()
 
-# Also holds the sources of src/lib/mt, see mt/CMakeLists.txt.
 add_library(base STATIC ${PLATFORM_CODE}
   BaseException.cpp
   BaseException.h

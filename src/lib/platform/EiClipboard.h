@@ -6,25 +6,21 @@
 
 #pragma once
 
-#include "deskflow/Clipboard.h"
 #include "deskflow/ClipboardTypes.h"
-
+#include "deskflow/IClipboard.h"
 #include <mutex>
 
 namespace deskflow {
 
 //! EI/Portal clipboard implementation
 /*!
-In-memory clipboard cache for EI (libei) and portal-based input capture.
-Portal callbacks use it on the glib thread while the event thread copies it,
-so whole-clipboard reads and writes go through copyFrom() and copyTo().
+This class implements a clipboard for EI (libei) and portal-based input capture.
+It stores clipboard data in memory for the specified clipboard ID.
 */
-class EiClipboard : public Clipboard
+class EiClipboard : public IClipboard
 {
 public:
-  explicit EiClipboard(ClipboardID id) : m_id(id)
-  {
-  }
+  explicit EiClipboard(ClipboardID id);
   ~EiClipboard() override = default;
 
   //! Get clipboard ID
@@ -33,21 +29,26 @@ public:
     return m_id;
   }
 
-  bool copyFrom(const IClipboard *src)
-  {
-    std::scoped_lock lock{m_copyMutex};
-    return IClipboard::copy(this, src);
-  }
-
-  bool copyTo(IClipboard *dst) const
-  {
-    std::scoped_lock lock{m_copyMutex};
-    return IClipboard::copy(dst, this);
-  }
+  //! @name IClipboard overrides
+  //@{
+  bool empty() override;
+  void add(Format, const std::string &data) override;
+  bool open(Time) const override;
+  void close() const override;
+  Time getTime() const override;
+  bool has(Format) const override;
+  std::string get(Format) const override;
+  //@}
 
 private:
   ClipboardID m_id;
-  mutable std::mutex m_copyMutex;
+  mutable bool m_open = false;
+  mutable Time m_time = 0;
+  mutable std::mutex m_mutex;
+  bool m_owner = false;
+  Time m_timeOwned = 0;
+  bool m_added[static_cast<int>(Format::TotalFormats)] = {false, false, false};
+  std::string m_data[static_cast<int>(Format::TotalFormats)] = {"", "", ""};
 };
 
 } // namespace deskflow

@@ -8,6 +8,8 @@
 
 #include <QSettings>
 
+QString getSystemSettingBaseDir();
+
 class QSettingsProxy
 {
 public:

@@ -10,8 +10,3 @@ bool IPlatformScreen::fakeMediaKey(KeyID)
 {
   return false;
 }
-
-bool IPlatformScreen::needsInputFilterBeforeEnable() const
-{
-  return false;
-}

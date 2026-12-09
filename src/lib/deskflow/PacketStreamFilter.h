@@ -32,9 +32,6 @@ public:
   bool isReady() const override;
   uint32_t getSize() const override;
 
-  //! Discard the unread rest of the packet currently being read, if any
-  void skipPacketRemainder();
-
 protected:
   // StreamFilter overrides
   void filterEvent(const Event &) override;
@@ -49,6 +46,5 @@ private:
   uint32_t m_size = 0;
   StreamBuffer m_buffer;
   bool m_inputShutdown = false;
-  bool m_midPacket = false;
   IEventQueue *m_events = nullptr;
 };

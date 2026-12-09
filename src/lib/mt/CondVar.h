@@ -174,9 +174,7 @@ template <class T> inline CondVar<T>::~CondVar() = default;
 
 template <class T> inline CondVar<T> &CondVar<T>::operator=(const CondVar<T> &cv)
 {
-  if (this != &cv) {
-    m_data = cv.m_data;
-  }
+  m_data = cv.m_data;
   return *this;
 }
 

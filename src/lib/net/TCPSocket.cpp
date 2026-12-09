@@ -11,7 +11,6 @@
 #include "arch/ArchException.h"
 #include "base/IEventQueue.h"
 #include "base/Log.h"
-#include "base/Stopwatch.h"
 #include "mt/Lock.h"
 #include "net/NetworkAddress.h"
 #include "net/SocketException.h"
@@ -20,22 +19,8 @@
 
 #include <cstdlib>
 #include <cstring>
-#include <utility>
 
 static const std::size_t s_maxInputBufferSize = 1024 * 1024;
-static const double s_flushTimeout = 2.0;
-
-namespace {
-void closeSocketQuietly(ArchSocket socket)
-{
-  try {
-    ARCH->closeSocket(socket);
-  } catch (const ArchNetworkException &e) {
-    // ignore, there's not much we can do
-    LOG_WARN("error closing socket: %s", e.what());
-  }
-}
-} // namespace
 
 //
 // TCPSocket
@@ -53,14 +38,9 @@ TCPSocket::TCPSocket(IEventQueue *events, SocketMultiplexer *socketMultiplexer, 
     throw SocketCreateException(e.what());
   }
 
-  LOG_DEBUG("opening new socket: %p", static_cast<void *>(m_socket));
+  LOG_DEBUG("opening new socket: %08X", m_socket);
 
-  try {
-    init();
-  } catch (const SocketCreateException &) {
-    closeSocketQuietly(m_socket);
-    throw;
-  }
+  init();
 }
 
 TCPSocket::TCPSocket(IEventQueue *events, SocketMultiplexer *socketMultiplexer, ArchSocket socket)
@@ -72,11 +52,12 @@ TCPSocket::TCPSocket(IEventQueue *events, SocketMultiplexer *socketMultiplexer, 
 {
   assert(m_socket != nullptr);
 
-  LOG_DEBUG("opening new socket: %p", static_cast<void *>(m_socket));
+  LOG_DEBUG("opening new socket: %08X", m_socket);
 
   // socket starts in connected state
   init();
   onConnected();
+  setJob(newJob());
 }
 
 TCPSocket::~TCPSocket()
@@ -102,7 +83,7 @@ void TCPSocket::bind(const NetworkAddress &addr)
 
 void TCPSocket::close()
 {
-  LOG_DEBUG("closing socket: %p", static_cast<void *>(m_socket));
+  LOG_DEBUG("closing socket: %08X", m_socket);
 
   // remove ourself from the multiplexer
   setJob(nullptr);
@@ -117,7 +98,14 @@ void TCPSocket::close()
 
   // close the socket
   if (m_socket != nullptr) {
-    closeSocketQuietly(std::exchange(m_socket, nullptr));
+    ArchSocket socket = m_socket;
+    m_socket = nullptr;
+    try {
+      ARCH->closeSocket(socket);
+    } catch (const ArchNetworkException &e) {
+      // ignore, there's not much we can do
+      LOG_WARN("error closing socket: %s", e.what());
+    }
   }
 }
 
@@ -149,7 +137,7 @@ uint32_t TCPSocket::read(void *buffer, uint32_t n)
 
 void TCPSocket::write(const void *buffer, uint32_t n)
 {
-  bool refresh;
+  bool wasEmpty;
   {
     Lock lock(&m_mutex);
 
@@ -164,46 +152,25 @@ void TCPSocket::write(const void *buffer, uint32_t n)
       return;
     }
 
-    // a large clipboard is queued whole and may exceed the cap, so only a peer
-    // that has also stopped reading is dropped
-    // ponytail: a peer trickling a byte at a time stays connected, bounded by what we send it
-    const auto now = std::chrono::steady_clock::now();
-    if (m_outputBuffer.getSize() + std::size_t{n} > s_maxOutputBufferSize &&
-        now - m_lastOutputProgress >= m_outputStallTimeout) {
-      LOG_ERR("peer is not reading, dropping connection with %u bytes unsent", m_outputBuffer.getSize());
-      onDisconnected();
-      sendEvent(EventTypes::StreamOutputError);
-      sendEvent(EventTypes::SocketDisconnected);
-      refresh = true;
-    } else {
-      // copy data to the output buffer
-      refresh = (m_outputBuffer.getSize() == 0);
-      if (refresh) {
-        m_lastOutputProgress = now;
-      }
-      m_outputBuffer.write(buffer, n);
+    // copy data to the output buffer
+    wasEmpty = (m_outputBuffer.getSize() == 0);
+    m_outputBuffer.write(buffer, n);
 
-      // there's data to write
-      m_flushed = false;
-    }
+    // there's data to write
+    m_flushed = false;
   }
 
-  // make sure we're waiting to write, or stop polling a dropped connection
-  if (refresh) {
-    refreshJob();
+  // make sure we're waiting to write
+  if (wasEmpty) {
+    setJob(newJob());
   }
 }
 
 void TCPSocket::flush()
 {
-  // bounded so a peer that stops reading cannot hang the caller (e.g. the event thread on shutdown)
   Lock lock(&m_mutex);
-  Stopwatch timer;
   while (m_flushed == false) {
-    if (!m_flushed.wait(timer, s_flushTimeout)) {
-      LOG_WARN("timed out flushing socket: %p", static_cast<void *>(m_socket));
-      return;
-    }
+    m_flushed.wait();
   }
 }
 
@@ -229,7 +196,7 @@ void TCPSocket::shutdownInput()
     }
   }
   if (useNewJob) {
-    refreshJob();
+    setJob(newJob());
   }
 }
 
@@ -255,7 +222,7 @@ void TCPSocket::shutdownOutput()
     }
   }
   if (useNewJob) {
-    refreshJob();
+    setJob(newJob());
   }
 }
 
@@ -301,7 +268,7 @@ void TCPSocket::connect(const NetworkAddress &addr)
       throw SocketConnectException(e.what());
     }
   }
-  refreshJob();
+  setJob(newJob());
 }
 
 void TCPSocket::init()
@@ -320,6 +287,13 @@ void TCPSocket::init()
     // turn on keep-alive to avoid dead connections from lingering indefinitely
     ARCH->setKeepAliveOnSocket(m_socket, true);
   } catch (const ArchNetworkException &e) {
+    try {
+      ARCH->closeSocket(m_socket);
+      m_socket = nullptr;
+    } catch (const ArchNetworkException &e) {
+      // ignore, there's not much we can do
+      LOG_WARN("error closing socket: %s", e.what());
+    }
     throw SocketCreateException(e.what());
   }
 }
@@ -394,21 +368,6 @@ void TCPSocket::setJob(ISocketMultiplexerJob *job)
   }
 }
 
-void TCPSocket::refreshJob()
-{
-  updateJob([this] { return newJob(); });
-}
-
-void TCPSocket::updateJob(const std::function<ISocketMultiplexerJob *()> &makeJob)
-{
-  // the multiplexer holds its job list while servicing us, so m_mutex must
-  // only be taken inside it (job list -> m_mutex), never the other way round
-  m_socketMultiplexer->updateSocket(this, [this, &makeJob] {
-    Lock lock(&m_mutex);
-    return makeJob();
-  });
-}
-
 ISocketMultiplexerJob *TCPSocket::newJob()
 {
   // note -- must have m_mutex locked on entry
@@ -436,7 +395,9 @@ ISocketMultiplexerJob *TCPSocket::newJob()
 void TCPSocket::sendConnectionFailedEvent(const char *msg)
 {
   auto *info = new ConnectionFailedInfo(msg);
-  m_events->addEvent(Event(EventTypes::DataSocketConnectionFailed, getEventTarget(), info));
+  m_events->addEvent(
+      Event(EventTypes::DataSocketConnectionFailed, getEventTarget(), info, Event::EventFlags::DontFreeData)
+  );
 }
 
 void TCPSocket::sendEvent(EventTypes type)
@@ -447,7 +408,6 @@ void TCPSocket::sendEvent(EventTypes type)
 void TCPSocket::discardWrittenData(int bytesWrote)
 {
   m_outputBuffer.pop(bytesWrote);
-  m_lastOutputProgress = std::chrono::steady_clock::now();
   if (m_outputBuffer.getSize() == 0) {
     sendEvent(EventTypes::StreamOutputFlushed);
     m_flushed = true;
@@ -579,11 +539,8 @@ ISocketMultiplexerJob *TCPSocket::serviceConnected(ISocketMultiplexerJob *job, b
       onDisconnected();
       readResult = New;
     } catch (ArchNetworkException &e) {
-      // the socket stays readable, so carrying on would spin on the same error
+      // ignore other read error
       LOG_WARN("error reading socket: %s", e.what());
-      sendEvent(SocketDisconnected);
-      onDisconnected();
-      readResult = New;
     }
   }
 

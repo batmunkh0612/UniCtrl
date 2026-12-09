@@ -18,7 +18,7 @@ class OSXScreenSaver : public IScreenSaver
 {
 public:
   OSXScreenSaver(IEventQueue *events, void *eventTarget);
-  ~OSXScreenSaver() override;
+  ~OSXScreenSaver();
 
   // IScreenSaver overrides
   void enable() override;

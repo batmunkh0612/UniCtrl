@@ -22,7 +22,6 @@ class Settings : public QObject
 public:
 #if defined(Q_OS_WIN)
   inline const static auto UserDir = QStringLiteral("%1/AppData/Roaming/%2").arg(QDir::homePath(), kAppName);
-  // Admin-only: the installer and the daemon let users only read it (see common/FileTrust.h).
   inline const static auto SystemDir = QStringLiteral("%1ProgramData/%2").arg(QDir::rootPath(), kAppName);
 #elif defined(Q_OS_MACOS)
   inline const static auto UserDir = QStringLiteral("%1/Library/%2").arg(QDir::homePath(), kAppName);
@@ -56,7 +55,6 @@ public:
     inline static const auto PreventSleep = QStringLiteral("core/preventSleep");
     inline static const auto ProcessMode = QStringLiteral("core/processMode");
     inline static const auto ComputerName = QStringLiteral("core/computerName");
-    inline static const auto DisplayName = QStringLiteral("core/displayName");
     inline static const auto Display = QStringLiteral("core/display");
     inline static const auto UseHooks = QStringLiteral("core/useHooks");
     inline static const auto Language = QStringLiteral("core/language");
@@ -71,15 +69,12 @@ public:
   struct Daemon
   {
     inline static const auto ConfigFile = QStringLiteral("daemon/configFile");
-    // Not the earlier "daemon/configFromAdmin", which was also set for admins whose token UAC filtered.
-    inline static const auto ConfigFromAdmin = QStringLiteral("daemon/configFromElevatedAdmin");
     inline static const auto Elevate = QStringLiteral("daemon/elevate");
     inline static const auto LogFile = QStringLiteral("daemon/logFile");
     inline static const auto LogLevel = QStringLiteral("daemon/logLevel");
   };
   struct Gui
   {
-    inline static const auto AdvancedView = QStringLiteral("gui/advancedView");
     inline static const auto Autohide = QStringLiteral("gui/autoHide");
     inline static const auto AutoStartCore = QStringLiteral("gui/startCoreWithGui");
     inline static const auto AutoUpdateCheck = QStringLiteral("gui/enableUpdateCheck");
@@ -93,18 +88,6 @@ public:
     inline static const auto ShownServerFirstStartMessage = QStringLiteral("gui/shownServerFirstStartMessage");
     inline static const auto ShowVersionInTitle = QStringLiteral("gui/showVersionInTitle");
     inline static const auto IgnoreMissingKeyboardLayouts = QStringLiteral("gui/ignoreMissingKeyboardLayouts");
-  };
-  struct Lan
-  {
-    inline static const auto HostId = QStringLiteral("lan/hostId");
-    // True from Host until Stop hosting: a server that runs is only taken as hosting while it is set.
-    inline static const auto HostingEnabled = QStringLiteral("lan/hostingEnabled");
-    // Empty: a new random code each time this computer hosts.
-    inline static const auto Password = QStringLiteral("lan/password");
-    // A list of maps with the keys "id", "name", "address" (last used) and "fingerprint".
-    inline static const auto PairedHosts = QStringLiteral("lan/pairedHosts");
-    // A list of maps with the keys "screen" and "name": what computers that joined this host call themselves.
-    inline static const auto ClientNames = QStringLiteral("lan/clientNames");
   };
   struct Log
   {
@@ -214,6 +197,7 @@ public:
   static void clearState();
   static void setValue(const QString &key = QString(), const QVariant &value = QVariant());
   static QVariant value(const QString &key = QString());
+  static void restoreDefaultSettings();
   static QVariant defaultValue(const QString &key);
   static bool isServerConfigFileReadable();
   static bool isWritable();
@@ -229,21 +213,11 @@ public:
   static NetworkProtocol networkProtocol();
   static void save(bool emitSaving = true);
   static QStringList validKeys();
+  static QStringList validGroups();
   static QString portableSettingsFile();
   static void removeUnknownScreens(const QStringList &knownScreens);
   static QVariant screenDefaults(const QString &key);
   static QStringList knownScreens();
-
-  static constexpr int MaxDisplayNameLength = 64;
-  /**
-   * @brief displayName The name other computers see when hosting or joining
-   * @return Core::DisplayName, or the computer name when that is not set
-   */
-  static QString displayName();
-  /**
-   * @brief hostId This computer's id when hosting, generated and saved on first use
-   */
-  static QString hostId();
 
 Q_SIGNALS:
   void settingsChanged(const QString key);
@@ -278,11 +252,6 @@ private:
   static QString cleanComputerName(const QString &name);
 
   /**
-   * @brief cleanDisplayName Printable text of at most MaxDisplayNameLength, with whitespace simplified
-   */
-  static QString cleanDisplayName(const QString &name);
-
-  /**
    * @brief checkIfSettingsWritableChange
    * Checks if the changed settings is now read only
    */
@@ -300,7 +269,6 @@ private:
     , QStringLiteral("core")
     , QStringLiteral("daemon")
     , QStringLiteral("gui")
-    , QStringLiteral("lan")
     , QStringLiteral("log")
     , QStringLiteral("security")
     , QStringLiteral("server")
@@ -327,12 +295,10 @@ private:
     , Core::ScreenExitCommand
     , Core::ScreenName
     , Core::ComputerName
-    , Core::DisplayName
     , Core::Display
     , Core::UseHooks
     , Core::Language
     , Daemon::ConfigFile
-    , Daemon::ConfigFromAdmin
     , Daemon::Elevate
     , Daemon::LogFile
     , Daemon::LogLevel
@@ -340,7 +306,6 @@ private:
     , Log::Level
     , Log::ToFile
     , Log::GuiDebug
-    , Gui::AdvancedView
     , Gui::Autohide
     , Gui::AutoStartCore
     , Gui::AutoUpdateCheck
@@ -353,11 +318,6 @@ private:
     , Gui::ShownServerFirstStartMessage
     , Gui::ShowVersionInTitle
     , Gui::IgnoreMissingKeyboardLayouts
-    , Lan::HostId
-    , Lan::HostingEnabled
-    , Lan::Password
-    , Lan::PairedHosts
-    , Lan::ClientNames
     , Security::Certificate
     , Security::CheckPeers
     , Security::KeySize
@@ -383,14 +343,12 @@ private:
 
   // When checking the default values this list contains the ones that default to false.
   inline static const QStringList m_defaultFalseValues = {
-      Gui::AdvancedView
-    , Gui::Autohide
+      Gui::Autohide
     , Gui::AutoStartCore
     , Gui::ShownFirstConnectedMessage
     , Gui::ShownServerFirstStartMessage
     , Gui::ShowVersionInTitle
     , Gui::IgnoreMissingKeyboardLayouts
-    , Lan::HostingEnabled
     , Core::PreventSleep
     , Core::EnableEnterCommand
     , Core::EnableExitCommand

@@ -642,7 +642,7 @@ static const KeyID s_numpadTable[] = {
 
 KeyState::KeyState(IEventQueue *events, std::vector<std::string> layouts, bool isLangSyncEnabled)
     : IKeyState(events),
-      m_keyMapPtr(std::make_unique<deskflow::KeyMap>()),
+      m_keyMapPtr(new deskflow::KeyMap()),
       m_keyMap(*m_keyMapPtr),
       m_mask(0),
       m_events(events),
@@ -656,6 +656,7 @@ KeyState::KeyState(
     IEventQueue *events, deskflow::KeyMap &keyMap, std::vector<std::string> layouts, bool isLangSyncEnabled
 )
     : IKeyState(events),
+      m_keyMapPtr(nullptr),
       m_keyMap(keyMap),
       m_mask(0),
       m_events(events),
@@ -665,7 +666,11 @@ KeyState::KeyState(
   init();
 }
 
-KeyState::~KeyState() = default;
+KeyState::~KeyState()
+{
+  if (m_keyMapPtr)
+    delete m_keyMapPtr;
+}
 
 void KeyState::init()
 {

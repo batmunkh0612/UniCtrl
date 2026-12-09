@@ -22,5 +22,5 @@ ClientProxy1_7::ClientProxy1_7(const std::string &name, deskflow::IStream *strea
 void ClientProxy1_7::secureInputNotification(const std::string &app) const
 {
   LOG_VERBOSE("send secure input notification to \"%s\" %s", getName().c_str(), app.c_str());
-  ProtocolUtil::writef(getStream(), kMsgDSecureInputNotification, app);
+  ProtocolUtil::writef(getStream(), kMsgDSecureInputNotification, &app);
 }

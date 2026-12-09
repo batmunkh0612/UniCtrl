@@ -19,7 +19,6 @@
 #include "config/ServerConfig.h"
 #include "gui/core/CoreProcess.h"
 #include "gui/core/NetworkMonitor.h"
-#include "gui/lan/ClientScreenQueue.h"
 #include "net/Fingerprint.h"
 
 #ifdef Q_OS_MACOS
@@ -32,7 +31,6 @@ class QLocalServer;
 
 class DeskflowApplication;
 class LogDock;
-class ServerConfigDialog;
 class StatusBar;
 
 namespace Ui {
@@ -42,10 +40,6 @@ class MainWindow;
 namespace deskflow::gui::ipc {
 class DaemonIpcClient;
 }
-
-namespace deskflow::gui::lan {
-class LanSession;
-} // namespace deskflow::gui::lan
 
 class MainWindow : public QMainWindow
 {
@@ -105,7 +99,6 @@ private:
   void openGetNewVersionUrl() const;
   void openSettings();
   void startCore();
-  void startCoreAs(CoreMode mode);
   void stopCore();
   bool saveServerConfig();
   void resetCore();
@@ -131,12 +124,6 @@ private:
   bool maybeHideToTray();
   void secureSocket(bool secureSocket);
   void connectSlots();
-  void connectHostJoin();
-  void setAdvancedView(bool advanced);
-  void showView(bool advanced);
-  void addClientScreen(const deskflow::gui::lan::PeerIdentity &client);
-  bool placeClientScreen(const deskflow::gui::lan::PeerIdentity &client);
-  bool execServerConfigDialog(ServerConfigDialog &dialog);
   void handleLogLine(const QString &line);
   void updateFingerprintButton();
   void updateScreenName();
@@ -167,10 +154,10 @@ private:
   QString trustedFingerprintDatabase() const;
 
   /**
-   * @brief updateFingerprint Refresh m_fingerprint from the local certificate, generating it when needed
-   * @param replaceInvalidCert also regenerate an existing certificate that is not valid for the current settings
+   * @brief generateCertificate Generate a new certificate
+   * @return true when successful
    */
-  void updateFingerprint(bool replaceInvalidCert);
+  bool generateCertificate();
 
   Fingerprint m_fingerprint;
 
@@ -188,14 +175,12 @@ private:
   QSet<QString> m_ignoredClients;
   bool m_newClientPromptShowing = false;
   bool m_serverConfigDialogVisible = false;
-  deskflow::gui::lan::ClientScreenQueue m_clientScreens;
   QSize m_expandedSize = QSize();
   QStringList m_checkedClients;
   QStringList m_checkedServers;
   QSystemTrayIcon *m_trayIcon = nullptr;
   QLocalServer *m_guiDupeChecker = nullptr;
   deskflow::gui::ipc::DaemonIpcClient *m_daemonIpcClient = nullptr;
-  deskflow::gui::lan::LanSession *m_lanSession = nullptr;
 
   LogDock *m_logDock;
   StatusBar *m_statusBar = nullptr;

@@ -26,7 +26,7 @@ PortalRemoteDesktop::PortalRemoteDesktop(EiScreen *screen, IEventQueue *events)
   m_glibMainLoop = g_main_loop_new(nullptr, true);
 
   auto tMethodJob = new TMethodJob<PortalRemoteDesktop>(this, &PortalRemoteDesktop::glibThread);
-  m_glibThread = std::make_unique<Thread>(tMethodJob);
+  m_glibThread = new Thread(tMethodJob);
 
   reconnect(0);
 }
@@ -39,7 +39,8 @@ PortalRemoteDesktop::~PortalRemoteDesktop()
   if (m_glibThread != nullptr) {
     m_glibThread->cancel();
     m_glibThread->wait();
-    m_glibThread.reset();
+    delete m_glibThread;
+    m_glibThread = nullptr;
 
     g_main_loop_unref(m_glibMainLoop);
     m_glibMainLoop = nullptr;
@@ -201,7 +202,7 @@ gboolean PortalRemoteDesktop::initSession()
     m_sessionRestoreToken = strdup(sessionToken.data());
   }
 
-  LOG_DEBUG("setting up remote desktop session, restore token: %s", m_sessionRestoreToken ? "present" : "none");
+  LOG_DEBUG("setting up remote desktop session with restore token %s", m_sessionRestoreToken);
   xdp_portal_create_remote_desktop_session_full(
       m_portal, static_cast<XdpDeviceType>(XDP_DEVICE_POINTER | XDP_DEVICE_KEYBOARD), XDP_OUTPUT_NONE,
       XDP_REMOTE_DESKTOP_FLAG_NONE, XDP_CURSOR_MODE_HIDDEN, XDP_PERSIST_MODE_PERSISTENT, m_sessionRestoreToken,

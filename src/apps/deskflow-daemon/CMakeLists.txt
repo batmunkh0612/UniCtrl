@@ -19,7 +19,18 @@ if(WIN32)
     DaemonApp.h
     ${CMAKE_CURRENT_BINARY_DIR}/${target}.rc)
 
-  target_link_libraries(${target} app ${libs})
+  target_link_libraries(
+    ${target}
+    arch
+    base
+    io
+    mt
+    net
+    platform
+    app
+    common
+    ${libs}
+    Qt6::Core)
 
   install(
     TARGETS ${target}

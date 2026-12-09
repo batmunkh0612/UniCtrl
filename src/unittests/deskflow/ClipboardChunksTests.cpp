@@ -154,7 +154,8 @@ private:
 std::string encodeClipboardMsg(ClipboardID id, uint32_t seq, uint8_t mark, const std::string &data)
 {
   BufferWriteStream stream;
-  ProtocolUtil::writef(&stream, kMsgDClipboard + 4, id, seq, mark, data);
+  auto payload = data;
+  ProtocolUtil::writef(&stream, kMsgDClipboard + 4, id, seq, mark, &payload);
   return stream.str();
 }
 

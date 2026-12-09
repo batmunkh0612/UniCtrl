@@ -47,10 +47,8 @@ public:
 
   /**
    * @brief Set the command to run and whether to elevate the process.
-   * @param command UTF-16, as CreateProcessW takes it; never widen a narrow string byte by byte.
-   * @param ownerSid If set, the process only ever starts as this user.
    */
-  void setProcessConfig(const std::wstring &command, bool elevate, const std::wstring &ownerSid = {});
+  void setProcessConfig(const std::string_view &command, bool elevate);
 
   /**
    * @brief Stop the main loop and output loop threads.
@@ -147,7 +145,6 @@ private:
   std::optional<double> m_nextStartTime = std::nullopt;
   ProcessState m_processState = ProcessState::Idle;
   std::wstring m_command = {};
-  std::wstring m_ownerSid = {};
   SendSas m_sendSasFunc = nullptr;
   std::mutex m_processStateMutex;
 };

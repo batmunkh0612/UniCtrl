@@ -173,12 +173,12 @@ PortalInputCapture::PortalInputCapture(EiScreen *screen, IEventQueue *events)
       m_portal{xdp_portal_new()}
 {
   // Create clipboard for primary clipboard ID
-  m_clipboard = std::make_unique<EiClipboard>(kClipboardClipboard);
+  m_clipboard = new EiClipboard(kClipboardClipboard);
 
   m_glibMainLoop = g_main_loop_new(nullptr, true);
 
   auto tMethodJob = new TMethodJob<PortalInputCapture>(this, &PortalInputCapture::glibThread);
-  m_glibThread = std::make_unique<Thread>(tMethodJob);
+  m_glibThread = new Thread(tMethodJob);
 
   auto captureCallback = [](gpointer data) { return static_cast<PortalInputCapture *>(data)->initSession(); };
 
@@ -193,7 +193,7 @@ PortalInputCapture::~PortalInputCapture()
   if (m_glibThread) {
     m_glibThread->cancel();
     m_glibThread->wait();
-    m_glibThread.reset();
+    m_glibThread = nullptr;
 
     g_main_loop_unref(m_glibMainLoop);
     m_glibMainLoop = nullptr;
@@ -219,13 +219,15 @@ PortalInputCapture::~PortalInputCapture()
   }
   m_barriers.clear();
   g_object_unref(m_portal);
+
+  delete m_clipboard;
 }
 
 EiClipboard *PortalInputCapture::getClipboard(ClipboardID id) const
 {
   // Currently only supporting primary clipboard
   if (id == kClipboardClipboard) {
-    return m_clipboard.get();
+    return m_clipboard;
   }
   return nullptr;
 }
@@ -248,7 +250,7 @@ void PortalInputCapture::handleSessionClosed(XdpSession *session)
 void PortalInputCapture::claimClipboardOwnership([[maybe_unused]] XdpSession *session) const
 {
 #ifdef HAVE_LIBPORTAL_CLIPBOARD
-  PortalClipboard::claimOwnership(m_clipboard.get(), session);
+  PortalClipboard::claimOwnership(m_clipboard, session);
 #endif
 }
 
@@ -264,7 +266,7 @@ void PortalInputCapture::readClipboardSelection(XdpSession *session) const
     return;
   }
 
-  if (PortalClipboard::readSelectionIntoCache(m_clipboard.get(), session, mimeTypes, maxBytes))
+  if (PortalClipboard::readSelectionIntoCache(m_clipboard, session, mimeTypes, maxBytes))
     m_screen->sendClipboardEvent(EventTypes::ClipboardGrabbed, kClipboardClipboard);
 #else
   (void)session;
@@ -278,7 +280,7 @@ void PortalInputCapture::handleSelectionTransfer(XdpSession *session, const char
     LOG_DEBUG("skipping clipboard selection transfer, clipboard is active");
     return;
   }
-  PortalClipboard::serveSelectionTransfer(m_clipboard.get(), session, mimeType, serial);
+  PortalClipboard::serveSelectionTransfer(m_clipboard, session, mimeType, serial);
 #else
   (void)session;
   (void)mimeType;
@@ -397,7 +399,6 @@ void PortalInputCapture::handleSetPointerBarriers(const GObject *, GAsyncResult 
           LOG_WARN("failed to apply barrier %d (%d/%d-%d/%d)", id, x1, y1, x2, y2);
           g_object_unref(*elem);
           m_barriers.erase(elem);
-          std::scoped_lock lock{m_barrierMutex};
           std::erase_if(m_barrierInfo, [id](const auto &info) { return info.id == id; });
           break;
         }
@@ -416,7 +417,6 @@ PortalInputCapture::mapPortalActivationToScreenPosition(guint barrierId, double 
   auto x = static_cast<int>(rawX);
   auto y = static_cast<int>(rawY);
 
-  std::scoped_lock lock{m_barrierMutex};
   const auto it = std::ranges::find_if(m_barrierInfo, [barrierId](const auto &info) { return info.id == barrierId; });
   if (it == m_barrierInfo.end()) {
     LOG_DEBUG("activated barrier %u is not in the current pointer barrier set", barrierId);
@@ -476,7 +476,6 @@ std::pair<double, double> PortalInputCapture::mapPortalReleasePosition(double x,
   const auto screenRight = screenX + screenW - 1;
   const auto screenBottom = screenY + screenH - 1;
   const auto jumpZoneSize = m_screen->getJumpZoneSize();
-  std::scoped_lock lock{m_barrierMutex};
   Bounds portalBounds;
   if (!getPortalBounds(portalBounds)) {
     return {x, y};
@@ -563,8 +562,8 @@ void PortalInputCapture::addBarrier(
 gboolean PortalInputCapture::initSession()
 {
   LOG_DEBUG("setting up input capture session");
-#ifdef HAVE_LIBPORTAL_INPUTCAPTURE_RESTORE
   XdpInputCaptureSession *session;
+#ifdef HAVE_LIBPORTAL_INPUTCAPTURE_RESTORE
   g_autoptr(GError) error = nullptr;
 
   m_portalVersion = xdp_portal_get_input_capture_version_sync(
@@ -656,7 +655,7 @@ void PortalInputCapture::disable()
 
 void PortalInputCapture::release()
 {
-  LOG_DEBUG("releasing input capture session, id=%u", m_activationId.load());
+  LOG_DEBUG("releasing input capture session, id=%d", m_activationId);
   xdp_input_capture_session_release(m_session, m_activationId);
   m_isActive = false;
 }
@@ -665,8 +664,7 @@ void PortalInputCapture::release(double x, double y)
 {
   const auto [mappedX, mappedY] = mapPortalReleasePosition(x, y);
   LOG_DEBUG(
-      "releasing input capture session, id=%u x=%.1f y=%.1f mapped=%.1f,%.1f", m_activationId.load(), x, y, mappedX,
-      mappedY
+      "releasing input capture session, id=%d x=%.1f y=%.1f mapped=%.1f,%.1f", m_activationId, x, y, mappedX, mappedY
   );
   xdp_input_capture_session_release_at(m_session, m_activationId, mappedX, mappedY);
   m_isActive = false;
@@ -774,7 +772,6 @@ void PortalInputCapture::handleZonesChanged(XdpInputCaptureSession *session, con
   for (auto b : m_barriers)
     g_object_unref(b);
   m_barriers.clear();
-  std::unique_lock lock{m_barrierMutex};
   m_barrierInfo.clear();
 
   const auto activeSides = m_screen->activeSides();
@@ -844,7 +841,6 @@ void PortalInputCapture::handleZonesChanged(XdpInputCaptureSession *session, con
     }
     zones = zones->next;
   }
-  lock.unlock();
 
   GList *list = nullptr;
   for (auto const &b : m_barriers) {

@@ -10,9 +10,9 @@
 #include <iostream>
 #include <sstream>
 
-#define LEVEL_PRINT LogLevel::Level::Print,
-#define LEVEL_ERR LogLevel::Level::Error,
-#define LEVEL_INFO LogLevel::Level::Info,
+#define LEVEL_PRINT "%z\057"
+#define LEVEL_ERR "%z\061"
+#define LEVEL_INFO "%z\063"
 
 QString sanitizeBuffer(const std::stringstream &in)
 {
@@ -24,7 +24,7 @@ QString sanitizeBuffer(const std::stringstream &in)
 
 void LogTests::initTestCase()
 {
-  std::setlocale(LC_NUMERIC, "C"); // NOLINT(concurrency-mt-unsafe,cert-err33-c): single-threaded test setup
+  std::setlocale(LC_NUMERIC, "C");
   m_log.setFilter(LogLevel::Level::Debug);
 }
 
@@ -118,34 +118,6 @@ void LogTests::printErrWithFileAndLine()
   std::cerr.rdbuf(old);
 
   QCOMPARE(string, "ERROR: test message test file:123");
-}
-
-void LogTests::printMessageOfExactlyTheBufferSize()
-{
-  std::stringstream buffer;
-  std::streambuf *old = std::cout.rdbuf(buffer.rdbuf());
-
-  // the first attempt formats into 1024 bytes, which cannot also hold the terminator
-  const auto exact = std::string(1024, 'b');
-  m_log.print(nullptr, 0, LEVEL_PRINT "%s", exact.c_str());
-
-  std::cout.rdbuf(old);
-  QCOMPARE(sanitizeBuffer(buffer), QString::fromStdString(exact));
-}
-
-void LogTests::printEncodingErrorLogsTheFormat()
-{
-  std::stringstream buffer;
-  std::streambuf *old = std::cout.rdbuf(buffer.rdbuf());
-
-  // the C locale cannot convert a CJK wide character, so vsnprintf returns -1
-  const std::string previous = std::setlocale(LC_CTYPE, nullptr); // NOLINT(concurrency-mt-unsafe)
-  std::setlocale(LC_CTYPE, "C");                                  // NOLINT(concurrency-mt-unsafe,cert-err33-c)
-  m_log.print(nullptr, 0, LEVEL_PRINT "name: %ls", L"\u4e2d");
-  std::setlocale(LC_CTYPE, previous.c_str()); // NOLINT(concurrency-mt-unsafe,cert-err33-c)
-
-  std::cout.rdbuf(old);
-  QCOMPARE(sanitizeBuffer(buffer), "name: %ls");
 }
 
 QTEST_MAIN(LogTests)

@@ -15,6 +15,12 @@
 #include "platform/MSWindowsHandle.h"
 #include "platform/MSWindowsHook.h"
 
+// extended mouse buttons
+#if !defined(VK_XBUTTON1)
+#define VK_XBUTTON1 0x05
+#define VK_XBUTTON2 0x06
+#endif
+
 //
 // MSWindowsKeyState
 //
@@ -829,7 +835,7 @@ int32_t MSWindowsKeyState::pollActiveGroup() const
   // get group
   GroupMap::const_iterator i = m_groupMap.find(hkl);
   if (i == m_groupMap.end()) {
-    LOG_VERBOSE("can't find keyboard layout %p", static_cast<void *>(hkl));
+    LOG_VERBOSE("can't find keyboard layout %08x", hkl);
     return 0;
   }
 
@@ -1081,6 +1087,8 @@ void MSWindowsKeyState::getKeyMap(deskflow::KeyMap &keyMap)
           KeyButton button = static_cast<KeyButton>(i & 0xffu);
           for (size_t j = 0; j < s_numCombinations; ++j) {
             for (size_t k = 0; k < s_numModifiers; ++k) {
+              // if ((j & (1 << k)) != 0) {
+              //  http://msdn.microsoft.com/en-us/library/ke55d167.aspx
               if ((j & (1i64 << k)) != 0) {
                 keys[modifiers[k].m_vk1] = modifiers[k].m_state;
                 keys[modifiers[k].m_vk2] = modifiers[k].m_state;
@@ -1102,6 +1110,8 @@ void MSWindowsKeyState::getKeyMap(deskflow::KeyMap &keyMap)
             item.m_sensitive = 0;
             for (size_t k = 0; k < s_numModifiers; ++k) {
               for (size_t j = 0; j < s_numCombinations; ++j) {
+                // if (id[j] != id[j ^ (1u << k)]) {
+                //  http://msdn.microsoft.com/en-us/library/ke55d167.aspx
                 if (id[j] != id[j ^ (1ui64 << k)]) {
                   item.m_sensitive |= modifiers[k].m_mask;
                   break;
@@ -1156,9 +1166,9 @@ void MSWindowsKeyState::fakeKey(const Keystroke &keystroke)
 {
   switch (keystroke.m_type) {
   case Keystroke::KeyType::Button: {
-    LOG_VERBOSE(
-        "  %03x (%08x) %s", keystroke.m_data.m_button.m_button, keystroke.m_data.m_button.m_client,
-        keystroke.m_data.m_button.m_press ? "down" : "up"
+    LOG(
+        (CLOG_VERBOSE "  %03x (%08x) %s", keystroke.m_data.m_button.m_button, keystroke.m_data.m_button.m_client,
+         keystroke.m_data.m_button.m_press ? "down" : "up")
     );
     KeyButton scanCode = keystroke.m_data.m_button.m_button;
 

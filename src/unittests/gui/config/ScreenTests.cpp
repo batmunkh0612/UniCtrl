@@ -7,15 +7,20 @@
 
 #include "ScreenTests.h"
 
-#include "../../TestSettings.h"
-
 #include "common/Settings.h"
 #include "gui/config/Screen.h"
 
 void ScreenTests::initTestCase()
 {
-  QVERIFY(m_dir.isValid());
-  useTestSettings(m_dir);
+  QDir dir;
+  QVERIFY(dir.mkpath(m_settingsPath));
+
+  QFile oldSettings(m_settingsFile);
+  if (oldSettings.exists())
+    oldSettings.remove();
+
+  Settings::setSettingsFile(m_settingsFile);
+  Settings::setStateFile(m_stateFile);
 }
 
 void ScreenTests::basicFunctionality()

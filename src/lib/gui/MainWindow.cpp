@@ -28,8 +28,8 @@
 #include "gui/TlsUtility.h"
 #include "gui/core/CoreProcess.h"
 #include "gui/ipc/DaemonIpcClient.h"
-#include "gui/lan/LanSession.h"
 #include "gui/widgets/LogDock.h"
+#include "net/FingerprintDatabase.h"
 #include "widgets/StatusBar.h"
 
 #include <QCheckBox>
@@ -49,7 +49,6 @@
 #include <QScreen>
 #include <QScrollBar>
 
-#include <algorithm>
 #include <memory>
 
 #if defined(Q_OS_MACOS)
@@ -64,7 +63,6 @@ MainWindow::MainWindow()
       m_trayIcon{new QSystemTrayIcon(this)},
       m_guiDupeChecker{new QLocalServer(this)},
       m_daemonIpcClient{new ipc::DaemonIpcClient(this)},
-      m_lanSession{new lan::LanSession(this)},
       m_logDock{new LogDock(this)},
       m_statusBar{new StatusBar(this)},
       m_menuFile{new QMenu(this)},
@@ -142,20 +140,23 @@ MainWindow::MainWindow()
 
   // Force generation of a certificate on the host
   if (TlsUtility::isEnabled()) {
-    if (TlsUtility::enforceMinKeySize()) {
+    if (Settings::value(Settings::Security::KeySize).toInt() < 2048) {
       QMessageBox::information(
-          this, kDisplayName,
+          this, kAppName,
           tr("Your current TLS key is smaller than the minimum allowed size, A new key 2048-bit key will be generated.")
       );
+      Settings::setValue(Settings::Security::KeySize, 2048);
     }
-    updateFingerprint(false);
+    if (!TlsUtility::isCertValid()) {
+      generateCertificate();
+    } else {
+      m_fingerprint = {QCryptographicHash::Sha256, TlsUtility::certFingerprint()};
+    }
   }
 
   applyConfig();
   m_statusBar->setSecurityIcon(TlsUtility::isEnabled());
   restoreWindow();
-  // Showing the view that was chosen saves nothing: settings are only written for what the user did
-  showView(Settings::value(Settings::Gui::AdvancedView).toBool());
 
 #ifdef Q_OS_MACOS
   // Route native quits (Cmd+Q / Apple menu Quit / Dock "Quit") to the usual close-to-tray decision instead.
@@ -220,8 +221,6 @@ void MainWindow::setupControls()
   ui->lineEditName->setVisible(false);
   ui->lineEditName->installEventFilter(this);
 
-  ui->hostJoinWidget->setDisplayName(Settings::displayName());
-
   if (deskflow::platform::isMac()) {
     ui->rbModeServer->setAttribute(Qt::WA_MacShowFocusRect, false);
     ui->rbModeClient->setAttribute(Qt::WA_MacShowFocusRect, false);
@@ -246,11 +245,6 @@ void MainWindow::connectSlots()
 
   connect(&m_coreProcess, &CoreProcess::error, this, &MainWindow::coreProcessError);
   connect(&m_coreProcess, &CoreProcess::logLine, this, &MainWindow::handleLogLine);
-  // The session hears of the core before the window does, which asks it whether it hosts
-  connect(
-      &m_coreProcess, &CoreProcess::processStateChanged, m_lanSession, &lan::LanSession::coreProcessStateChanged,
-      Qt::QueuedConnection
-  );
   connect(
       &m_coreProcess, &CoreProcess::processStateChanged, this, &MainWindow::coreProcessStateChanged,
       Qt::QueuedConnection
@@ -317,80 +311,6 @@ void MainWindow::connectSlots()
   connect(ui->lineEditName, &QLineEdit::editingFinished, this, &MainWindow::setHostName);
 
   connect(m_networkMonitor, &NetworkMonitor::ipAddressesChanged, this, &MainWindow::updateIpLabel);
-
-  connectHostJoin();
-}
-
-void MainWindow::connectHostJoin()
-{
-  using lan::LanSession;
-  const auto session = m_lanSession;
-  const auto hostJoin = ui->hostJoinWidget;
-
-  connect(hostJoin, &HostJoinWidget::advancedViewRequested, this, [this] { setAdvancedView(true); });
-  connect(ui->btnSimpleView, &QPushButton::clicked, this, [this] { setAdvancedView(false); });
-  connect(hostJoin, &HostJoinWidget::arrangeScreensRequested, this, [this] { showConfigureServer(""); });
-  connect(hostJoin, &HostJoinWidget::displayNameChanged, this, [](const QString &name) {
-    Settings::setValue(Settings::Core::DisplayName, name);
-  });
-
-  // The view asks, the session decides
-  connect(hostJoin, &HostJoinWidget::browsingChanged, session, [session](bool browsing) {
-    browsing ? session->startBrowsing() : session->stopBrowsing();
-  });
-  connect(hostJoin, &HostJoinWidget::hostRequested, session, &LanSession::startHosting);
-  connect(hostJoin, &HostJoinWidget::stopHostingRequested, session, &LanSession::stopHosting);
-  connect(hostJoin, &HostJoinWidget::newCodeRequested, session, &LanSession::newCode);
-  connect(hostJoin, &HostJoinWidget::customPasswordRequested, session, &LanSession::setCustomPassword);
-  connect(hostJoin, &HostJoinWidget::joinRequested, session, &LanSession::join);
-  connect(hostJoin, &HostJoinWidget::rejoinRequested, session, &LanSession::rejoin);
-  connect(hostJoin, &HostJoinWidget::leaveRequested, session, &LanSession::leave);
-
-  connect(session, &LanSession::hostsChanged, hostJoin, &HostJoinWidget::setNearbyHosts);
-  connect(session, &LanSession::hostingChanged, hostJoin, &HostJoinWidget::setHostingState);
-  connect(session, &LanSession::codeChanged, hostJoin, &HostJoinWidget::setCode);
-  connect(session, &LanSession::joinedComputersChanged, hostJoin, &HostJoinWidget::setJoinedComputers);
-  connect(session, &LanSession::joinStateChanged, hostJoin, &HostJoinWidget::setJoinState);
-  connect(session, &LanSession::error, hostJoin, &HostJoinWidget::showError);
-  connect(session, &LanSession::legacySessionChanged, hostJoin, &HostJoinWidget::setLegacySessionNotice);
-  connect(session, &LanSession::clientJoined, this, [this](const QString &name) {
-    m_statusBar->showMessage(tr("%1 joined").arg(name), 5000);
-  });
-
-  // The session asks, the core does
-  connect(session, &LanSession::startCoreRequested, this, &MainWindow::startCoreAs);
-  connect(session, &LanSession::stopCoreRequested, this, &MainWindow::stopCore);
-  connect(session, &LanSession::addClientScreenRequested, this, &MainWindow::addClientScreen);
-
-  // The session follows the core (its process state is connected first, in connectSlots)
-  connect(&m_coreProcess, &CoreProcess::connectionStateChanged, session, &LanSession::coreConnectionStateChanged);
-  connect(&m_coreProcess, &CoreProcess::connectedClientsChanged, session, &LanSession::connectedClientsChanged);
-}
-
-void MainWindow::setAdvancedView(bool advanced)
-{
-  Settings::setValue(Settings::Gui::AdvancedView, advanced);
-  showView(advanced);
-}
-
-void MainWindow::showView(bool advanced)
-{
-  ui->stackedViews->setCurrentWidget(advanced ? ui->advancedView : ui->hostJoinWidget);
-  m_lanSession->setSimpleView(!advanced);
-
-  // The stack is as tall as its tallest page, unless the hidden page ignores its height. A hidden widget's policy
-  // does not update the cached size hints, so they are refreshed up to the window.
-  ui->hostJoinWidget->setSizePolicy(QSizePolicy::Preferred, advanced ? QSizePolicy::Ignored : QSizePolicy::Preferred);
-  ui->advancedView->setSizePolicy(QSizePolicy::Preferred, advanced ? QSizePolicy::Preferred : QSizePolicy::Ignored);
-  for (QWidget *widget = ui->stackedViews; !widget->isWindow(); widget = widget->parentWidget())
-    widget->updateGeometry();
-
-  // Without a docked log the window has a fixed size, fitted to its contents
-  if (Settings::value(Settings::Gui::LogExpanded).toBool() && !m_logDock->isFloating())
-    return;
-  setFixedSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
-  adjustSize();
-  setFixedSize(size());
 }
 
 void MainWindow::toggleLogVisible(bool visible)
@@ -434,18 +354,17 @@ void MainWindow::settingsChanged(const QString &key)
   if (key == Settings::Core::ComputerName)
     updateScreenName();
 
-  if (key == Settings::Core::ComputerName || key == Settings::Core::DisplayName)
-    ui->hostJoinWidget->setDisplayName(Settings::displayName());
-
-  if (key == Settings::Core::ComputerName || key == Settings::Core::DisplayName || key == Settings::Core::Port)
-    m_lanSession->refresh();
-
   if ((key == Settings::Security::Certificate) || (key == Settings::Security::KeySize) ||
       (key == Settings::Security::TlsEnabled) || (key == Settings::Security::CheckPeers)) {
-    if (TlsUtility::isEnabled())
-      updateFingerprint(true);
+    if (TlsUtility::isEnabled()) {
+      if (!TlsUtility::isCertValid()) {
+        qWarning() << tr("invalid certificate, generating a new one");
+        TlsUtility::generateCertificate();
+      }
+      m_fingerprint = {QCryptographicHash::Sha256, TlsUtility::certFingerprint()};
+      updateFingerprintButton();
+    }
     updateSecurityIcon(m_statusBar->securityIconVisible());
-    m_lanSession->refresh();
     return;
   }
 }
@@ -480,7 +399,7 @@ void MainWindow::coreProcessError(CoreProcess::Error error)
       message.append(tr("\nAdditionally, check you are able to %1 the server config file: %2")
                          .arg(mode, Settings::serverConfigFile()));
     }
-    QMessageBox::warning(this, kDisplayName, message);
+    QMessageBox::warning(this, kAppName, message);
   }
 }
 
@@ -495,20 +414,6 @@ void MainWindow::startCore()
   m_actionStartCore->setVisible(false);
   m_actionRestartCore->setVisible(true);
   m_coreProcess.start();
-}
-
-// Runs the core in a mode that was chosen elsewhere than in the mode buttons, starting it or restarting it
-void MainWindow::startCoreAs(CoreMode mode)
-{
-  // saveSettings() copies the buttons and the address to the settings each time the core starts
-  if (mode == CoreMode::Client)
-    ui->lineHostname->setText(Settings::value(Settings::Client::RemoteHost).toString());
-  (mode == CoreMode::Server ? ui->rbModeServer : ui->rbModeClient)->setChecked(true);
-
-  if (m_coreProcess.processState() == ProcessState::Stopped)
-    startCore();
-  else
-    resetCore();
 }
 
 void MainWindow::stopCore()
@@ -703,61 +608,12 @@ void MainWindow::updateNetworkInfo()
 
 void MainWindow::serverConnectionConfigureClient(const QString &clientName)
 {
-  ServerConfigDialog dialog(this, m_serverConfig);
-  if (dialog.addClient(clientName))
-    execServerConfigDialog(dialog);
-}
-
-// A computer that joined a host takes the next free place in the layout, like a new client that the user accepts. While
-// the layout is being edited it waits, as the dialog would take the place away again when it closes.
-void MainWindow::addClientScreen(const lan::PeerIdentity &client)
-{
-  if (m_clientScreens.submit(client) && placeClientScreen(client) && m_coreProcess.isStarted())
-    resetCore();
-}
-
-// True when the layout changed
-bool MainWindow::placeClientScreen(const lan::PeerIdentity &client)
-{
-  const auto &screens = std::as_const(m_serverConfig).screens();
-  if (lan::ClientScreenQueue::inLayout(screens, client.screenName))
-    return false;
-
-  if (m_serverConfig.useExternalConfig() || m_serverConfig.isFull()) {
-    ui->hostJoinWidget->showError(
-        tr("%1 joined, but could not be added to the screen layout. Add it under Arrange screens.")
-            .arg(client.displayName)
-    );
-    return false;
-  }
-
-  m_serverConfig.addClient(client.screenName);
-  // The core only knows the screens that are in the settings, as the server config dialog saves them
-  for (const auto &screen : screens) {
-    if (screen.isNull())
-      continue;
-    Settings::setValue(Settings::Screen::Aliases.arg(screen.name()), screen.aliases());
-    Settings::setValue(Settings::Screen::Name.arg(screen.name()), screen.name());
-  }
-  Settings::save();
-  return true;
-}
-
-// Runs a dialog that edits the layout. The computers that joined meanwhile are added when it has closed, and the core
-// runs again once for everything that changed. True when the dialog was accepted.
-bool MainWindow::execServerConfigDialog(ServerConfigDialog &dialog)
-{
   m_serverConfigDialogVisible = true;
-  m_clientScreens.open();
-  const bool accepted = dialog.exec() == QDialog::Accepted;
-  m_serverConfigDialogVisible = false;
-
-  bool changed = accepted;
-  for (const auto &client : m_clientScreens.close(std::as_const(m_serverConfig).screens()))
-    changed = placeClientScreen(client) || changed;
-  if (changed && m_coreProcess.isStarted())
+  ServerConfigDialog dialog(this, m_serverConfig);
+  if (dialog.addClient(clientName) && dialog.exec() == QDialog::Accepted) {
     m_coreProcess.restart();
-  return accepted;
+  }
+  m_serverConfigDialogVisible = false;
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -784,6 +640,16 @@ void MainWindow::open()
   const auto kCriticalDialogDelay = 100;
   QTimer::singleShot(kCriticalDialogDelay, this, &messages::raiseCriticalDialog);
 
+  if (!Settings::value(Settings::Gui::AutoUpdateCheck).isValid()) {
+    Settings::setValue(Settings::Gui::AutoUpdateCheck, messages::showUpdateCheckOption(this));
+  }
+
+  if (Settings::value(Settings::Gui::AutoUpdateCheck).toBool()) {
+    m_versionChecker.checkLatest();
+  } else {
+    qDebug() << "skipping check for new version, disabled";
+  }
+
   if (Settings::value(Settings::Gui::AutoStartCore).toBool()) {
     if (ui->rbModeClient->isChecked() && ui->lineHostname->text().isEmpty())
       return;
@@ -804,6 +670,7 @@ void MainWindow::createMenuBar()
   m_menuView->addAction(m_logDock->toggleViewAction());
 
   m_menuHelp->addAction(m_actionAbout);
+  m_menuHelp->addAction(m_actionShowHelp);
 
   auto menuBar = new QMenuBar(this);
   menuBar->addMenu(m_menuFile);
@@ -831,9 +698,9 @@ void MainWindow::setupTrayIcon()
 void MainWindow::applyConfig()
 {
   if (Settings::value(Settings::Gui::ShowVersionInTitle).toBool()) {
-    setWindowTitle(QStringLiteral("%1 - %2").arg(kDisplayName, kDisplayVersion));
+    setWindowTitle(QStringLiteral("%1 - %2").arg(kAppName, kDisplayVersion));
   } else {
-    setWindowTitle(kDisplayName);
+    setWindowTitle(kAppName);
   }
 
   if (const auto host = Settings::value(Settings::Client::RemoteHost).toString(); !host.isEmpty())
@@ -940,7 +807,7 @@ void MainWindow::handleConnectionRefused(deskflow::core::ConnectionRefusal reaso
 
   const auto address = Settings::value(Settings::Client::RemoteHost).toString();
   QMessageBox::warning(
-      this, tr("%1 Connection Error").arg(kDisplayName),
+      this, tr("%1 Connection Error").arg(kAppName),
       tr("<p>Failed to connect to the server '%1'.</p>"
          "<p>A Client with your name is already connected to the server.</p>"
          "Please ensure that you're using a unique name and that only a "
@@ -985,15 +852,13 @@ void MainWindow::handlePeerFingerprint(const QString &fingerprint)
     return;
   }
 
-  if (TlsUtility::isTrusted(trustedFingerprintDatabase(), sha256)) {
+  FingerprintDatabase db;
+  db.read(trustedFingerprintDatabase());
+
+  if (db.isTrusted(sha256)) {
     qDebug("fingerprint is trusted");
     return;
   }
-
-  // Hosting and joining trust by pairing. A prompt would let a computer on the network get past the code by having
-  // the user click yes, so the user is not asked.
-  if (m_lanSession->rejectUntrustedPeer())
-    return;
 
   if (isClient) {
     m_checkedServers.append(sha256Text);
@@ -1006,7 +871,8 @@ void MainWindow::handlePeerFingerprint(const QString &fingerprint)
   FingerprintDialog fingerprintDialog(this, m_fingerprint, mode, sha256);
 
   if (fingerprintDialog.exec() == QDialog::Accepted) {
-    if (!TlsUtility::addTrusted(trustedFingerprintDatabase(), sha256)) {
+    db.addTrusted(sha256);
+    if (!db.write(trustedFingerprintDatabase())) {
       qCritical().noquote() << "unable to write fingerprint to db:" << trustedFingerprintDatabase();
       m_coreProcess.stop();
       return;
@@ -1085,8 +951,7 @@ void MainWindow::coreProcessStateChanged(ProcessState state)
   if (state == Started) {
     qDebug() << "recording that core has started";
     Settings::setValue(Settings::Gui::AutoStartCore, true);
-    // The message says a prompt will show for a new client, but computers join a host with its code
-    if (m_coreProcess.mode() == CoreMode::Server && !m_lanSession->isHosting() &&
+    if (m_coreProcess.mode() == CoreMode::Server &&
         !Settings::value(Settings::Gui::ShownServerFirstStartMessage).toBool()) {
       qDebug() << "starting core server for first time";
       messages::showFirstServerStartMessage(this);
@@ -1193,13 +1058,13 @@ void MainWindow::updateText()
   m_actionQuit->setText(tr("&Quit"));
   m_actionTrayQuit->setText(tr("&Quit"));
   //: %1 will be the replaced with the appname
-  m_actionRestore->setText(tr("&Open %1").arg(kDisplayName));
+  m_actionRestore->setText(tr("&Open %1").arg(kAppName));
   m_actionSettings->setText(tr("&Preferences"));
   m_actionStartCore->setText(tr("&Start"));
   m_actionRestartCore->setText(tr("Rest&art"));
   m_actionStopCore->setText(tr("S&top"));
   //: %1 will be the replaced with the appname
-  m_actionAbout->setText(tr("About %1...").arg(kDisplayName));
+  m_actionAbout->setText(tr("About %1...").arg(kAppName));
 
   m_actionShowHelp->setText(tr("View &Help"));
 
@@ -1221,7 +1086,9 @@ void MainWindow::showConfigureServer(const QString &message)
 {
   ServerConfigDialog dialog(this, serverConfig());
   dialog.message(message);
-  execServerConfigDialog(dialog);
+  if ((dialog.exec() == QDialog::Accepted) && m_coreProcess.isStarted()) {
+    m_coreProcess.restart();
+  }
 }
 
 void MainWindow::showConfigureClient()
@@ -1322,10 +1189,16 @@ QString MainWindow::trustedFingerprintDatabase() const
   return isClient ? Settings::tlsTrustedServersDb() : Settings::tlsTrustedClientsDb();
 }
 
-void MainWindow::updateFingerprint(bool replaceInvalidCert)
+bool MainWindow::generateCertificate()
 {
-  m_fingerprint = {QCryptographicHash::Sha256, TlsUtility::ensureCertificate(replaceInvalidCert)};
+  const auto certificate = Settings::value(Settings::Security::Certificate).toString();
+  if (!QFile::exists(certificate) && !TlsUtility::generateCertificate()) {
+    return false;
+  }
+
+  m_fingerprint = {QCryptographicHash::Sha256, TlsUtility::certFingerprint()};
   updateFingerprintButton();
+  return true;
 }
 
 void MainWindow::serverClientsChanged(const QStringList &clients)
@@ -1373,7 +1246,7 @@ void MainWindow::updateIpLabel(const QStringList &addresses)
   const bool serverStarted = m_coreProcess.isStarted();
   const bool fixedIP = !Settings::value(Settings::Core::Interface).toString().isEmpty();
 
-  if ((!fixedIP && addresses.isEmpty() && !serverStarted) || (serverStarted && m_serverStartSuggestedIP.isEmpty())) {
+  if (!fixedIP && addresses.isEmpty() && !serverStarted || (serverStarted && m_serverStartSuggestedIP.isEmpty())) {
     ui->lblIpAddresses->setText(colorText.arg(palette().linkVisited().color().name(), tr("No IP Detected")));
     ui->lblIpAddresses->setToolTip(tr("Unable to detect an IP address. Check your network connection is active."));
     return;
@@ -1387,8 +1260,7 @@ void MainWindow::updateIpLabel(const QStringList &addresses)
   const QStringList ipList = addresses.filter(ipListFilter);
 
   bool IPValid = true;
-  if ((filterIpList && (m_serverStartSuggestedIP != m_currentIpAddress)) ||
-      !ipList.contains(m_serverStartSuggestedIP)) {
+  if (filterIpList && (m_serverStartSuggestedIP != m_currentIpAddress) || !ipList.contains(m_serverStartSuggestedIP)) {
     IPValid = !ipList.isEmpty();
   }
 
@@ -1453,5 +1325,5 @@ bool MainWindow::canRunCore() const
   const auto mode = m_coreProcess.mode();
   const bool isServer = mode == Settings::CoreMode::Server;
   const bool isClient = mode == Settings::CoreMode::Client;
-  return (((isServer || isClient) && (isClient && !ui->lineHostname->text().isEmpty())) || isServer);
+  return ((isServer || isClient) && (isClient && !ui->lineHostname->text().isEmpty()) || isServer);
 }

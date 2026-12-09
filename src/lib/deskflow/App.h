@@ -109,12 +109,6 @@ public:
 
   void handleScreenError() const;
 
-  /**
-   * @brief Runs the user's screen enter or exit command when it is enabled in the settings
-   * @param entered true after the screen was entered, false after it was left
-   */
-  static void runScreenCommand(bool entered);
-
   void updateExitCode(int errorCode)
   {
     m_exitCode = errorCode;
@@ -124,6 +118,17 @@ public:
   {
     return m_exitCode;
   }
+
+protected:
+  void runEventsLoop(const void *);
+
+  struct LoopErrorCode
+  {
+    int m_errorCode;
+    explicit LoopErrorCode(int errorCode) : m_errorCode(errorCode)
+    {
+    }
+  };
 
 private:
   void (*m_bye)(int);

@@ -9,9 +9,37 @@
 #include "base/IEventQueue.h"
 #include "base/Log.h"
 #include "deskflow/IPlatformScreen.h"
-#include "deskflow/PlatformScreen.h"
+
+#include <QProcess>
+
+#ifdef Q_OS_WIN
+#include "arch/win32/ArchMiscWindows.h"
+#include "platform/MSWindowsProcess.h"
+#endif
 
 namespace deskflow {
+
+namespace {
+
+bool runScreenCommand(const QString &commandLine)
+{
+#ifdef Q_OS_WIN
+  using deskflow::platform::MSWindowsProcess;
+  if (ArchMiscWindows::isProcessElevated()) {
+    LOG_DEBUG("current process is elevated, starting detached process as session user");
+    return MSWindowsProcess::startDetachedAsSessionUser(commandLine.toStdWString());
+  }
+#endif
+
+  auto args = QProcess::splitCommand(commandLine);
+  if (args.isEmpty()) {
+    return false;
+  }
+  const auto program = args.takeFirst();
+  return QProcess::startDetached(program, args);
+}
+
+} // namespace
 
 //
 // Screen
@@ -51,9 +79,9 @@ Screen::~Screen()
   // client while it's shutting down? i.e. the screen is entered and is not the
   // server, or the screen is not entered and is the server.
   if (m_entered != m_isPrimary) {
-    LOG_DEBUG(
-        "current screen: entered=%s, primary=%s", //
-        m_entered ? "yes" : "no", m_isPrimary ? "yes" : "no"
+    LOG(
+        (CLOG_DEBUG "current screen: entered=%s, primary=%s", //
+         m_entered ? "yes" : "no", m_isPrimary ? "yes" : "no")
     );
     if (m_isPrimary) {
       LOG_WARN("current primary screen is not entered on shutdown");
@@ -62,7 +90,7 @@ Screen::~Screen()
     }
   }
 
-  m_screen.reset();
+  delete m_screen;
   LOG_DEBUG("closed display");
 }
 
@@ -121,8 +149,12 @@ void Screen::enter(KeyModifierMask toggleMask)
     enterSecondary(toggleMask);
   }
 
-  if (m_enterLeaveHandler)
-    m_enterLeaveHandler(true);
+  if (Settings::value(Settings::Core::EnableEnterCommand).toBool()) {
+    const auto commandLine = Settings::value(Settings::Core::ScreenEnterCommand).toString();
+    LOG_DEBUG("running screen enter command: %s", qPrintable(commandLine));
+    if (!runScreenCommand(commandLine))
+      LOG_ERR("failed to run screen enter command");
+  }
 }
 
 bool Screen::leave()
@@ -144,8 +176,12 @@ bool Screen::leave()
   }
 
   m_screen->leave();
-  if (m_enterLeaveHandler)
-    m_enterLeaveHandler(false);
+  if (Settings::value(Settings::Core::EnableExitCommand).toBool()) {
+    const auto commandLine = Settings::value(Settings::Core::ScreenExitCommand).toString();
+    LOG_DEBUG("running screen exit command: %s", qPrintable(commandLine));
+    if (!runScreenCommand(commandLine))
+      LOG_ERR("failed to run screen exit command");
+  }
 
   // make sure our idea of clipboard ownership is correct
   m_screen->checkClipboards();
@@ -159,7 +195,6 @@ bool Screen::leave()
 void Screen::reconfigure(uint32_t activeSides)
 {
   assert(m_isPrimary);
-  LOG_DEBUG("active sides: %s (0x%02x)", PlatformScreen::sidesMaskToString(activeSides).c_str(), activeSides);
   m_screen->reconfigure(activeSides);
 }
 
@@ -209,13 +244,11 @@ void Screen::keyUp(KeyID, KeyModifierMask, KeyButton button)
 
 void Screen::mouseDown(ButtonID button)
 {
-  m_pressedButtons.insert(button);
   m_screen->fakeMouseButton(button, true);
 }
 
 void Screen::mouseUp(ButtonID button)
 {
-  m_pressedButtons.erase(button);
   m_screen->fakeMouseButton(button, false);
 }
 
@@ -317,6 +350,11 @@ void Screen::fakeInputEnd()
   m_screen->fakeInputEnd();
 }
 
+bool Screen::isOnScreen() const
+{
+  return m_entered;
+}
+
 bool Screen::isLockedToScreen() const
 {
   if (uint32_t buttonID = 0; m_screen->isAnyMouseButtonDown(buttonID)) {
@@ -353,7 +391,7 @@ KeyModifierMask Screen::pollActiveModifiers() const
 
 void *Screen::getEventTarget() const
 {
-  return m_screen.get();
+  return m_screen;
 }
 
 bool Screen::getClipboard(ClipboardID id, IClipboard *clipboard) const
@@ -420,12 +458,8 @@ void Screen::leavePrimary()
 
 void Screen::leaveSecondary()
 {
-  // release any keys and buttons we think are still down
+  // release any keys we think are still down
   m_screen->fakeAllKeysUp();
-  for (const auto button : m_pressedButtons) {
-    m_screen->fakeMouseButton(button, false);
-  }
-  m_pressedButtons.clear();
 }
 
 std::string Screen::getSecureInputApp() const

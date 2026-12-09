@@ -6,20 +6,27 @@
  */
 
 #include "LoggerTests.h"
-
-#include "../TestSettings.h"
 #include "common/Settings.h"
 
 #include "gui/Logger.h"
 
+#include <QDir>
+#include <QFile>
 #include <QSignalSpy>
 
 using namespace deskflow::gui;
 
 void LoggerTests::initTestCase()
 {
-  QVERIFY(m_dir.isValid());
-  useTestSettings(m_dir);
+  QDir dir;
+  QVERIFY(dir.mkpath(m_settingsPath));
+
+  QFile oldSettings(m_settingsFile);
+  if (oldSettings.exists())
+    oldSettings.remove();
+
+  Settings::setSettingsFile(m_settingsFile);
+  Settings::setStateFile(m_stateFile);
 }
 
 void LoggerTests::newLine()

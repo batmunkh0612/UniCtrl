@@ -12,5 +12,4 @@ class StringTests : public QObject
 private Q_SLOTS:
   void formatWithArgs();
   void formatedString();
-  void sprintf_resultFillsStackBuffer_notTruncated();
 };

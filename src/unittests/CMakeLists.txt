@@ -38,15 +38,8 @@ function(create_test)
   if (CMAKE_CXX_BYTE_ORDER STREQUAL "BIG_ENDIAN")
     target_compile_definitions(${m_NAME} PUBLIC WORDS_BIGENDIAN=1)
   endif()
-  # the target name (not its file) so CMAKE_TEST_LAUNCHER applies, e.g. valgrind
-  add_test(NAME ${m_NAME} COMMAND ${m_NAME} WORKING_DIRECTORY ${m_WORKING_DIRECTORY})
-  # A suite that skips in initTestCase ran nothing; report it as skipped rather than passed
-  set_tests_properties(${m_NAME} PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP   : [^\n]*::initTestCase\\(\\)")
-  # The X11 suites need an X server: CI fails if one of them skips (run-ctest.sh), and they
-  # share the one display (key grabs, selection ownership), so they don't run concurrently.
-  if(m_NAME MATCHES "^XWindows")
-    set_tests_properties(${m_NAME} PROPERTIES LABELS x11 RESOURCE_LOCK x11)
-  endif()
+  add_test(NAME ${m_NAME} COMMAND $<TARGET_FILE:${m_NAME}> WORKING_DIRECTORY ${m_WORKING_DIRECTORY})
+  set_tests_properties(${m_NAME} PROPERTIES DEPENDS ${m_DEPENDS})
   set_property(GLOBAL APPEND PROPERTY ${CMAKE_PROJECT_NAME}_tests ${m_NAME})
 
   if(ENABLE_COVERAGE)
@@ -54,15 +47,14 @@ function(create_test)
       NAME coverage-${m_NAME}
       EXECUTABLE ${m_NAME}
       BASE_DIRECTORY ${CMAKE_SOURCE_DIR}/src
-      EXCLUDE ${CMAKE_SOURCE_DIR}/subprojects/* ${CMAKE_BINARY_DIR}/* ${CMAKE_SOURCE_DIR}/src/unittests/*
+      EXCLUDE subprojects/* ${CMAKE_BINARY_DIR}/* src/unittest/*
     )
   endif()
 
 endfunction()
 
+enable_testing()
 find_package(Qt6 ${REQUIRED_QT_VERSION} REQUIRED COMPONENTS Test)
-
-option(ENABLE_INTERACTIVE_TESTS "Run tests that inject real keyboard/mouse input into the desktop session" OFF)
 
 add_subdirectory(arch)
 add_subdirectory(base)
@@ -74,17 +66,6 @@ add_subdirectory(net)
 add_subdirectory(platform)
 add_subdirectory(server)
 
-include(${CMAKE_SOURCE_DIR}/cmake/CheckLayering.cmake)
-if(NOT WIN32)
-  set(layering_optional deskflow-daemon)
-endif()
-layering_write_links(${CMAKE_CURRENT_BINARY_DIR}/LayeringLinks.cmake ${layering_optional})
-add_test(
-  NAME LayeringCheck
-  COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${CMAKE_SOURCE_DIR} -DLINKS_FILE=${CMAKE_CURRENT_BINARY_DIR}/LayeringLinks.cmake
-          -P ${CMAKE_SOURCE_DIR}/cmake/CheckLayering.cmake
-)
-
 #make sure to use CI only plugin on Unix
 if (UNIX AND NOT APPLE)
   set(qPA_Platform "QT_QPA_PLATFORM=minimal")
@@ -94,9 +75,9 @@ endif()
 get_property(PROJECT_TESTS GLOBAL PROPERTY ${CMAKE_PROJECT_NAME}_tests)
 
 if(APPLE)
-  set(guiApp UniCtrl)
+  set(guiApp Deskflow)
 else()
-  set(guiApp unictrl)
+  set(guiApp deskflow)
 endif()
 
 option(SKIP_BUILD_TESTS "Skip build time test" OFF)

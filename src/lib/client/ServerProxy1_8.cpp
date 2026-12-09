@@ -7,9 +7,9 @@
 #include "client/ServerProxy1_8.h"
 
 #include "base/Log.h"
-#include "common/StatusSink.h"
 #include "deskflow/ProtocolTypes.h"
 #include "deskflow/ProtocolUtil.h"
+#include "deskflow/ipc/CoreIpc.h"
 
 #include <cstring>
 #include <string>
@@ -40,8 +40,8 @@ ServerProxy::ConnectionResult ServerProxy1_8::parseMessage(const uint8_t *code)
     uint16_t mask = 0;
     uint16_t button = 0;
     std::string lang;
-    readMessage(kMsgDKeyDown + 4, &id, &mask, &button, &lang);
-    LOG_VERBOSE("recv key down mask=0x%04x, lang=\"%s\"", mask, lang.c_str());
+    ProtocolUtil::readf(getStream(), kMsgDKeyDown + 4, &id, &mask, &button, &lang);
+    LOG_VERBOSE("recv key down id=0x%08x, mask=0x%04x, button=0x%04x, lang=\"%s\"", id, mask, button, lang.c_str());
 
     setActiveServerLayout(lang);
     keyDown(id, mask, button, lang);
@@ -51,8 +51,11 @@ ServerProxy::ConnectionResult ServerProxy1_8::parseMessage(const uint8_t *code)
     uint16_t count = 0;
     uint16_t button = 0;
     std::string lang;
-    readMessage(kMsgDKeyRepeat + 4, &id, &mask, &count, &button, &lang);
-    LOG_VERBOSE("recv key repeat mask=0x%04x, count=%d, lang=\"%s\"", mask, count, lang.c_str());
+    ProtocolUtil::readf(getStream(), kMsgDKeyRepeat + 4, &id, &mask, &count, &button, &lang);
+    LOG_VERBOSE(
+        "recv key repeat id=0x%08x, mask=0x%04x, count=%d, button=0x%04x, lang=\"%s\"", id, mask, count, button,
+        lang.c_str()
+    );
 
     keyRepeat(id, mask, count, button, lang);
   } else if (memcmp(code, kMsgCEnter, 4) == 0) {
@@ -68,12 +71,12 @@ ServerProxy::ConnectionResult ServerProxy1_8::parseMessage(const uint8_t *code)
 void ServerProxy1_8::setServerLayouts()
 {
   std::string serverLayouts;
-  readMessage(kMsgDLanguageSynchronisation + 4, &serverLayouts);
+  ProtocolUtil::readf(getStream(), kMsgDLanguageSynchronisation + 4, &serverLayouts);
   m_layoutManager.setRemoteLayouts(serverLayouts);
 
   if (const auto missingLayouts = m_layoutManager.getMissedLayouts(); !missingLayouts.empty()) {
     LOG_WARN("server layouts missing on this computer: %s", missingLayouts.c_str());
-    deskflow::reportStatus("missingKeyboardLayouts", QString::fromStdString(missingLayouts));
+    ipcSendToClient("missingKeyboardLayouts", QString::fromStdString(missingLayouts));
   }
 }
 

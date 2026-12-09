@@ -16,14 +16,6 @@
 #define A_CHAR_ID 0x00000061
 #define A_CHAR_BUTTON 001
 
-// The fake* tests post real key events to whatever window has focus, so they only
-// run when configured with ENABLE_INTERACTIVE_TESTS.
-static bool interactiveTestsEnabled()
-{
-  return qEnvironmentVariableIsSet("DESKFLOW_INTERACTIVE_TESTS");
-}
-static const auto kSkipInteractive = "Injects real OS input; configure with -DENABLE_INTERACTIVE_TESTS=ON to run";
-
 void OSXKeyStateTests::initTestCase()
 {
   m_arch.init();
@@ -65,9 +57,6 @@ void OSXKeyStateTests::mapModifiersFromOSX_OSXMask()
 
 void OSXKeyStateTests::fakePollShift()
 {
-  if (!interactiveTestsEnabled())
-    QSKIP(kSkipInteractive);
-
   deskflow::KeyMap keyMap;
   EventQueue eventQueue;
   OSXKeyState keyState(&eventQueue, keyMap, {"en"}, true);
@@ -88,9 +77,6 @@ void OSXKeyStateTests::fakePollShift()
 
 void OSXKeyStateTests::fakePollChar()
 {
-  if (!interactiveTestsEnabled())
-    QSKIP(kSkipInteractive);
-
   deskflow::KeyMap keyMap;
   EventQueue eventQueue;
   OSXKeyState keyState(&eventQueue, keyMap, {"en"}, true);
@@ -110,9 +96,6 @@ void OSXKeyStateTests::fakePollChar()
 
 void OSXKeyStateTests::fakePollCharWithModifier()
 {
-  if (!interactiveTestsEnabled())
-    QSKIP(kSkipInteractive);
-
   deskflow::KeyMap keyMap;
   EventQueue eventQueue;
   OSXKeyState keyState(&eventQueue, keyMap, {"en"}, true);

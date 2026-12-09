@@ -30,7 +30,7 @@ XWindowsEventQueueBuffer::XWindowsEventQueueBuffer(Display *display, Window wind
 
   m_userEvent = XInternAtom(m_display, "DESKFLOW_USER_EVENT", False);
   // set up for pipe hack
-  [[maybe_unused]] int result = pipe2(m_pipefd, O_NONBLOCK);
+  int result = pipe2(m_pipefd, O_NONBLOCK);
   assert(result == 0);
 }
 

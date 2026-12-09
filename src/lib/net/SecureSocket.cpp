@@ -12,31 +12,26 @@
 #include "base/IEventQueue.h"
 #include "base/Log.h"
 #include "common/Settings.h"
-#include "common/StatusSink.h"
+#include "deskflow/ipc/CoreIpc.h"
 #include "mt/Lock.h"
 #include "net/FingerprintDatabase.h"
 #include "net/TCPSocket.h"
 #include "net/TSocketMultiplexerMethodJob.h"
 #include <net/SslLogger.h>
 
-#include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <iterator>
-#include <map>
 #include <memory>
-#include <mutex>
-#include <new>
 #include <openssl/err.h>
 #include <openssl/ssl.h>
-
-#include <QDateTime>
-#include <QFileInfo>
 
 //
 // SecureSocket
 //
 static const std::size_t s_maxInputBufferSize = 1024 * 1024;
-static const uint32_t s_maxSecureWriteSize = 1024 * 1024;
+
+static const float s_retryDelay = 0.01f;
 
 struct Ssl
 {
@@ -44,104 +39,9 @@ struct Ssl
   SSL *m_ssl = nullptr;
 };
 
-namespace {
-
-int verifyIgnoreCertCallback(X509_STORE_CTX *, void *)
+static int verifyIgnoreCertCallback(X509_STORE_CTX *, void *)
 {
   return 1;
-}
-
-SSL_CTX *newContext(bool server, SecurityLevel securityLevel, const std::string &certPath)
-{
-  SSL_library_init();
-
-  // load & register all cryptos, etc.
-  OpenSSL_add_all_algorithms();
-
-  // load all error messages
-  SSL_load_error_strings();
-  SslLogger::logSecureLibInfo();
-
-  SSL_CTX *context = SSL_CTX_new(server ? SSLv23_server_method() : SSLv23_client_method());
-  if (context == nullptr) {
-    SslLogger::logError();
-    return nullptr;
-  }
-
-  // Prevent the usage of of all version prior to TLSv1.2 as they are known to
-  // be vulnerable
-  SSL_CTX_set_options(
-      context, SSL_OP_NO_SSLv2 | SSL_OP_NO_SSLv3 | SSL_OP_NO_TLSv1 | SSL_OP_NO_TLSv1_1 | SSL_OP_IGNORE_UNEXPECTED_EOF
-  );
-
-  if (securityLevel == SecurityLevel::PeerAuth) {
-    // We want to ask for peer certificate, but not verify it. If we don't ask for peer
-    // certificate, e.g. client won't send it.
-    SSL_CTX_set_verify(context, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, nullptr);
-    SSL_CTX_set_cert_verify_callback(context, verifyIgnoreCertCallback, nullptr);
-  }
-
-  const char *error = nullptr;
-  if (SSL_CTX_use_certificate_file(context, certPath.c_str(), SSL_FILETYPE_PEM) <= 0) {
-    error = "could not use tls certificate";
-  } else if (SSL_CTX_use_PrivateKey_file(context, certPath.c_str(), SSL_FILETYPE_PEM) <= 0) {
-    error = "could not use tls private key";
-  } else if (!SSL_CTX_check_private_key(context)) {
-    error = "could not verify tls private key";
-  }
-
-  if (error != nullptr) {
-    SslLogger::logError(error);
-    SSL_CTX_free(context);
-    return nullptr;
-  }
-  return context;
-}
-
-struct CachedContext
-{
-  QDateTime modified;
-  qint64 size = 0;
-  SSL_CTX *context = nullptr;
-};
-
-// ponytail: entries live for the process; one per cert path and role, replaced when the file changes.
-// Change is detected by mtime + size, so on 1-2s mtime file systems (FAT, SMB) a same-size cert
-// regenerated within that window while the core runs keeps the old context; hash the file if that matters.
-// Never destroyed, so the cached contexts stay reachable to leak checkers instead of dangling at exit.
-std::mutex s_contextCacheMutex;
-auto &s_contextCache = *new std::map<QString, CachedContext>; // NOSONAR - process lifetime
-
-} // namespace
-
-SSL_CTX *SecureSocket::sharedContext(const QString &certPath, bool server, SecurityLevel securityLevel)
-{
-  if (certPath.isEmpty()) {
-    SslLogger::logError("tls certificate is not specified");
-    return nullptr;
-  }
-
-  const QFileInfo info(certPath);
-  if (!info.exists()) {
-    SslLogger::logError("tls certificate doesn't exist: " + certPath.toStdString());
-    return nullptr;
-  }
-
-  const auto key = QStringLiteral("%1|%2|%3").arg(info.absoluteFilePath()).arg(server).arg(int(securityLevel));
-
-  std::scoped_lock lock{s_contextCacheMutex};
-  auto &entry = s_contextCache[key];
-  if (entry.context == nullptr || entry.modified != info.lastModified() || entry.size != info.size()) {
-    SSL_CTX *context = newContext(server, securityLevel, certPath.toStdString());
-    if (context == nullptr) {
-      return nullptr;
-    }
-    SSL_CTX_free(entry.context);
-    entry = {info.lastModified(), info.size(), context};
-  }
-
-  SSL_CTX_up_ref(entry.context);
-  return entry.context;
 }
 
 SecureSocket::SecureSocket(
@@ -165,16 +65,13 @@ SecureSocket::SecureSocket(
 
 SecureSocket::~SecureSocket()
 {
-  // connect() handles this on our own target; a queued connect event must not reach a dead socket.
-  // Removed once freeSSL() has stopped the multiplexer, which could otherwise post another.
   freeSSL();
-  getEvents()->removeHandler(EventTypes::DataSocketConnected, getEventTarget());
+  free(m_writeStaticBuffer);
 }
 
 void SecureSocket::close()
 {
   freeSSL();
-  getEvents()->removeHandler(EventTypes::DataSocketConnected, getEventTarget());
   TCPSocket::close();
 }
 
@@ -206,20 +103,16 @@ ISocketMultiplexerJob *SecureSocket::newJob()
 
 void SecureSocket::secureConnect()
 {
-  updateJob([this] {
-    return new TSocketMultiplexerMethodJob<SecureSocket>(
-        this, &SecureSocket::serviceConnect, getSocket(), isReadable(), isWritable()
-    );
-  });
+  setJob(new TSocketMultiplexerMethodJob<SecureSocket>(
+      this, &SecureSocket::serviceConnect, getSocket(), isReadable(), isWritable()
+  ));
 }
 
 void SecureSocket::secureAccept()
 {
-  updateJob([this] {
-    return new TSocketMultiplexerMethodJob<SecureSocket>(
-        this, &SecureSocket::serviceAccept, getSocket(), isReadable(), isWritable()
-    );
-  });
+  setJob(new TSocketMultiplexerMethodJob<SecureSocket>(
+      this, &SecureSocket::serviceAccept, getSocket(), isReadable(), isWritable()
+  ));
 }
 
 TCPSocket::JobResult SecureSocket::doRead()
@@ -291,18 +184,13 @@ TCPSocket::JobResult SecureSocket::doWrite()
   if (m_writeRetry) {
     bufferSize = m_writeRetrySize;
   } else {
-    // bounded so a large clipboard still shows the peer taking output as it goes
-    bufferSize = static_cast<int>(std::min<uint32_t>(m_outputBuffer.getSize(), s_maxSecureWriteSize));
+    bufferSize = m_outputBuffer.getSize();
     if (bufferSize != 0) {
-      // SSL_write retries must pass the same bytes, so they are copied out of the output buffer
-      const auto *data = static_cast<const uint8_t *>(m_outputBuffer.peek(bufferSize));
-      try {
-        m_writeBuffer.assign(data, data + bufferSize);
-      } catch (const std::bad_alloc &) {
-        LOG_ERR("could not allocate %d bytes for secure write", bufferSize);
-        disconnect();
-        return Break;
+      if (bufferSize > m_writeStaticBufferSize) {
+        m_writeStaticBuffer = realloc(m_writeStaticBuffer, bufferSize);
+        m_writeStaticBufferSize = bufferSize;
       }
+      memcpy(m_writeStaticBuffer, m_outputBuffer.peek(bufferSize), bufferSize);
     }
   }
 
@@ -311,7 +199,7 @@ TCPSocket::JobResult SecureSocket::doWrite()
   }
 
   if (isSecureReady()) {
-    status = secureWrite(m_writeBuffer.data(), bufferSize, bytesWrote);
+    status = secureWrite(m_writeStaticBuffer, bufferSize, bytesWrote);
     if (status > 0) {
       m_writeRetry = false;
     } else if (status < 0) {
@@ -335,9 +223,7 @@ TCPSocket::JobResult SecureSocket::doWrite()
 
 int SecureSocket::secureRead(void *buffer, int size, int &read)
 {
-  if (!m_ssl) {
-    return -1;
-  }
+  std::scoped_lock ssl_lock{ssl_mutex_};
 
   if (m_ssl->m_ssl != nullptr) {
     LOG_VERBOSE("reading secure socket");
@@ -364,9 +250,7 @@ int SecureSocket::secureRead(void *buffer, int size, int &read)
 
 int SecureSocket::secureWrite(const void *buffer, int size, int &wrote)
 {
-  if (!m_ssl) {
-    return -1;
-  }
+  std::scoped_lock ssl_lock{ssl_mutex_};
 
   if (m_ssl->m_ssl != nullptr) {
     LOG_VERBOSE("writing secure socket: %p", this);
@@ -399,27 +283,89 @@ bool SecureSocket::isSecureReady() const
 
 void SecureSocket::initSsl(bool server)
 {
-  Lock lock(&getMutex());
+  std::scoped_lock ssl_lock{ssl_mutex_};
+
   m_ssl = std::make_unique<Ssl>();
-  m_server = server;
+
+  initContext(server);
 }
 
 bool SecureSocket::loadCertificate(const QString &filename)
 {
-  Lock lock(&getMutex());
-  return loadCertificateLocked(filename);
-}
+  std::scoped_lock ssl_lock{ssl_mutex_};
 
-bool SecureSocket::loadCertificateLocked(const QString &filename)
-{
-  SSL_CTX *context = sharedContext(filename, m_server, m_securityLevel);
-  if (context == nullptr) {
+  if (filename.isEmpty()) {
+    SslLogger::logError("tls certificate is not specified");
     return false;
   }
 
-  SSL_CTX_free(m_ssl->m_context);
-  m_ssl->m_context = context;
+  if (!QFile::exists(filename)) {
+    std::string errorMsg("tls certificate doesn't exist: ");
+    errorMsg.append(filename.toStdString());
+    SslLogger::logError(errorMsg);
+    return false;
+  }
+
+  const auto fName = filename.toStdString();
+
+  if (SSL_CTX_use_certificate_file(m_ssl->m_context, fName.c_str(), SSL_FILETYPE_PEM) <= 0) {
+    SslLogger::logError("could not use tls certificate");
+    return false;
+  }
+
+  if (SSL_CTX_use_PrivateKey_file(m_ssl->m_context, fName.c_str(), SSL_FILETYPE_PEM) <= 0) {
+    SslLogger::logError("could not use tls private key");
+    return false;
+  }
+
+  if (!SSL_CTX_check_private_key(m_ssl->m_context)) {
+    SslLogger::logError("could not verify tls private key");
+    return false;
+  }
+
   return true;
+}
+
+void SecureSocket::initContext(bool server)
+{
+  SSL_library_init();
+
+  const SSL_METHOD *method;
+
+  // load & register all cryptos, etc.
+  OpenSSL_add_all_algorithms();
+
+  // load all error messages
+  SSL_load_error_strings();
+  SslLogger::logSecureLibInfo();
+
+  if (server) {
+    method = SSLv23_server_method();
+  } else {
+    method = SSLv23_client_method();
+  }
+
+  // create new context from method
+  const auto *m = const_cast<SSL_METHOD *>(method);
+  m_ssl->m_context = SSL_CTX_new(m);
+
+  // Prevent the usage of of all version prior to TLSv1.2 as they are known to
+  // be vulnerable
+  SSL_CTX_set_options(
+      m_ssl->m_context,
+      SSL_OP_NO_SSLv2 | SSL_OP_NO_SSLv3 | SSL_OP_NO_TLSv1 | SSL_OP_NO_TLSv1_1 | SSL_OP_IGNORE_UNEXPECTED_EOF
+  );
+
+  if (m_ssl->m_context == nullptr) {
+    SslLogger::logError();
+  }
+
+  if (m_securityLevel == SecurityLevel::PeerAuth) {
+    // We want to ask for peer certificate, but not verify it. If we don't ask for peer
+    // certificate, e.g. client won't send it.
+    SSL_CTX_set_verify(m_ssl->m_context, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, nullptr);
+    SSL_CTX_set_cert_verify_callback(m_ssl->m_context, verifyIgnoreCertCallback, nullptr);
+  }
 }
 
 void SecureSocket::createSSL()
@@ -434,17 +380,13 @@ void SecureSocket::createSSL()
 
 void SecureSocket::freeSSL()
 {
-  // take socket from multiplexer ASAP otherwise the race condition
-  // could cause events to get called on a dead object. TCPSocket
-  // will do this, too, but the double-call is harmless.
-  // The multiplexer thread takes its job list before our mutex, so the
-  // job goes before the mutex is taken.
-  setJob(nullptr);
-
-  Lock lock(&getMutex());
+  std::scoped_lock ssl_lock{ssl_mutex_};
 
   isFatal(true);
-  m_secureReady = false;
+  // take socket from multiplexer ASAP otherwise the race condition
+  // could cause events to get called on a dead object. TCPSocket
+  // will do this, too, but the double-call is harmless
+  setJob(nullptr);
   if (m_ssl) {
     if (m_ssl->m_ssl != nullptr) {
       SSL_set_quiet_shutdown(m_ssl->m_ssl, 1);
@@ -463,6 +405,8 @@ void SecureSocket::freeSSL()
 
 int SecureSocket::secureAccept(int socket)
 {
+  std::scoped_lock ssl_lock{ssl_mutex_};
+
   createSSL();
 
   // set connection socket to SSL state
@@ -471,7 +415,7 @@ int SecureSocket::secureAccept(int socket)
   LOG_VERBOSE("accepting secure socket");
   int r = SSL_accept(m_ssl->m_ssl);
 
-  int &retry = m_handshakeRetry;
+  static int retry;
 
   checkResult(r, retry);
 
@@ -512,13 +456,13 @@ int SecureSocket::secureAccept(int socket)
 
 int SecureSocket::secureConnect(int socket)
 {
-  // the certificate is only needed for the first handshake step, not every retry
-  if (m_ssl->m_ssl == nullptr && !loadCertificateLocked(Settings::value(Settings::Security::Certificate).toString())) {
+  if (!loadCertificate(Settings::value(Settings::Security::Certificate).toString())) {
     LOG_ERR("could not load client certificates");
     disconnect();
-    sendConnectionFailedEvent("could not load client certificate");
     return -1;
   }
+
+  std::scoped_lock ssl_lock{ssl_mutex_};
 
   createSSL();
 
@@ -529,13 +473,12 @@ int SecureSocket::secureConnect(int socket)
 
   int r = SSL_connect(m_ssl->m_ssl);
 
-  int &retry = m_handshakeRetry;
+  static int retry;
 
   checkResult(r, retry);
 
   if (isFatal()) {
     LOG_ERR("failed to connect secure socket");
-    sendConnectionFailedEvent("tls handshake failed");
     retry = 0;
     return -1;
   }
@@ -548,20 +491,19 @@ int SecureSocket::secureConnect(int socket)
   }
 
   retry = 0;
-  // Only ready once the server is trusted, so nothing is sent to or read from an untrusted peer
-  if (!verifyCertFingerprint(Settings::tlsTrustedServersDb())) {
+  // No error, set ready, process and return ok
+  m_secureReady = true;
+  if (verifyCertFingerprint(Settings::tlsTrustedServersDb())) {
+    LOG_INFO("connected to secure socket");
+    if (!showCertificate()) {
+      disconnect();
+      return -1; // Cert fail, error
+    }
+  } else {
     LOG_ERR("failed to verify server certificate fingerprint");
     disconnect();
-    sendConnectionFailedEvent("server certificate fingerprint is not trusted");
-    return -1;
+    return -1; // Fingerprint failed, error
   }
-  LOG_INFO("connected to secure socket");
-  if (!showCertificate()) {
-    disconnect();
-    sendConnectionFailedEvent("server has no tls certificate");
-    return -1;
-  }
-  m_secureReady = true;
   LOG_VERBOSE("connected secure socket");
   SslLogger::logSecureCipherInfo(m_ssl->m_ssl);
   SslLogger::logSecureConnectInfo(m_ssl->m_ssl);
@@ -684,7 +626,7 @@ bool SecureSocket::verifyCertFingerprint(const QString &FingerprintDatabasePath)
 
   const auto fingerprint = deskflow::formatSSLFingerprint(sha256.data, false);
   LOG_DEBUG("peer fingerprint: %s", qPrintable(fingerprint));
-  deskflow::reportStatus("peerFingerprint", fingerprint);
+  ipcSendToClient("peerFingerprint", fingerprint);
 
   QFile file(FingerprintDatabasePath);
 
@@ -699,9 +641,7 @@ bool SecureSocket::verifyCertFingerprint(const QString &FingerprintDatabasePath)
   }
 
   if (!emptyDB) {
-    LOG_DEBUG(
-        "read %lld fingerprint(s) from file: %s", static_cast<long long>(db.fingerprints().size()), qPrintable(path)
-    );
+    LOG_DEBUG("read %d fingerprint(s) from file: %s", db.fingerprints().size(), qPrintable(path));
   }
 
   if (!db.isTrusted(sha256)) {
@@ -716,10 +656,6 @@ bool SecureSocket::verifyCertFingerprint(const QString &FingerprintDatabasePath)
 ISocketMultiplexerJob *SecureSocket::serviceConnect(ISocketMultiplexerJob *const, bool, bool, bool)
 {
   Lock lock(&getMutex());
-
-  if (!m_ssl) {
-    return nullptr;
-  }
 
   // reset flags so checkResult can set them based on what SSL needs
   setReadable(false);
@@ -759,10 +695,6 @@ ISocketMultiplexerJob *SecureSocket::serviceConnect(ISocketMultiplexerJob *const
 ISocketMultiplexerJob *SecureSocket::serviceAccept(ISocketMultiplexerJob *const, bool, bool, bool)
 {
   Lock lock(&getMutex());
-
-  if (!m_ssl) {
-    return nullptr;
-  }
 
   // reset flags so checkResult can set them based on what SSL needs
   setReadable(false);
