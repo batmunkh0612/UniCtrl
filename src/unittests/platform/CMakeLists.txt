@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: (C) 2025 Deskflow Developers
+# SPDX-FileCopyrightText: (C) 2025 - 2026 Deskflow Developers
 # SPDX-License-Identifier: MIT
 
 create_test(
@@ -18,6 +18,13 @@ if (WIN32)
     WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/platform"
   )
 elseif(APPLE)
+  create_test(
+    NAME OSXDockSwipeTests
+    DEPENDS platform
+    LIBS base arch
+    SOURCE OSXDockSwipeTests.cpp
+    WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/platform"
+  )
   create_test(
     NAME OSXClipboardTests
     DEPENDS platform
@@ -41,6 +48,14 @@ elseif(APPLE)
   endif()
 elseif(UNIX)
   if(LIBEI_FOUND)
+    create_test(
+      NAME EiHotKeyModifierMatchingTests
+      DEPENDS platform
+      LIBS base arch
+      SOURCE EiHotKeyModifierMatchingTests.cpp
+      WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/platform"
+    )
+
     create_test(
       NAME EiKeyStateTests
       DEPENDS platform
