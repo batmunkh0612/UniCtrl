@@ -26,6 +26,7 @@
 #include "mt/Mutex.h"
 #include "mt/Thread.h"
 #include "platform/OSXClipboard.h"
+#include "platform/OSXDockSwipe.h"
 #include "platform/OSXEventQueueBuffer.h"
 #include "platform/OSXKeyState.h"
 #include "platform/OSXMediaKeySupport.h"
@@ -110,7 +111,7 @@ OSXScreen::OSXScreen(IEventQueue *events, bool isPrimary, bool enableLangSync)
 {
   m_displayID = CGMainDisplayID();
   if (!updateScreenShape(m_displayID, 0)) {
-    throw DisplayInvalidException("failed to initialize screen shape");
+    throw DisplayInvalidException("failed to initialize computer shape");
   }
 
   try {
@@ -610,10 +611,8 @@ void OSXScreen::fakeMouseRelativeMove(int32_t dx, int32_t dy) const
 void OSXScreen::fakeMouseWheel(ScrollDelta delta) const
 {
   if (delta.x != 0 || delta.y != 0) {
-    // use server's acceleration with a little boost since other platforms
-    // take one wheel step as a larger step than the mac does.
     delta = applyScrollModifier(
-        {static_cast<int32_t>(3.0 * delta.x / s_scrollDelta), static_cast<int32_t>(3.0 * delta.y / s_scrollDelta)}
+        {static_cast<int32_t>(delta.x / s_scrollDelta), static_cast<int32_t>(delta.y / s_scrollDelta)}
     );
     // create a scroll event, post it and release it.  not sure if kCGScrollEventUnitLine
     // is the right choice here over kCGScrollEventUnitPixel
@@ -1057,9 +1056,9 @@ void OSXScreen::displayReconfigurationCallback(
   LOG_VERBOSE("event: display was reconfigured: %x %x %x", flags, mask, flags & mask);
 
   if (flags & mask) { /* Something actually did change */
-    LOG_VERBOSE("event: screen changed shape; refreshing dimensions");
+    LOG_VERBOSE("event: computer changed shape; refreshing dimensions");
     if (!screen->updateScreenShape(displayID, flags)) {
-      LOG_ERR("failed to update screen shape during display reconfiguration");
+      LOG_ERR("failed to update computer shape during display reconfiguration");
     }
   }
 }
@@ -1336,7 +1335,7 @@ bool OSXScreen::updateScreenShape()
   sendEvent(EventTypes::ScreenShapeChanged);
 
   LOG_DEBUG(
-      "screen shape: center=%d,%d size=%dx%d on %u %s", m_x, m_y, m_w, m_h, displayCount,
+      "computer shape: center=%d,%d size=%dx%d on %u %s", m_x, m_y, m_w, m_h, displayCount,
       (displayCount == 1) ? "display" : "displays"
   );
 
@@ -1536,6 +1535,40 @@ bool OSXScreen::HotKeyItem::operator<(const HotKeyItem &x) const
   return (m_keycode < x.m_keycode || (m_keycode == x.m_keycode && m_mask < x.m_mask));
 }
 
+void OSXScreen::onDockSwipe(CGEventRef event)
+{
+  const auto key = dockSwipeShortcut(
+      CGEventGetIntegerValueField(event, kGestureHIDTypeField), CGEventGetIntegerValueField(event, kGesturePhaseField),
+      CGEventGetIntegerValueField(event, kGestureSwipeMotionField),
+      CGEventGetDoubleValueField(event, kGestureSwipeProgressField)
+  );
+  if (!key)
+    return;
+
+  // the client acts on the default macOS shortcuts for what the swipe does locally
+  LOG_DEBUG("forwarding trackpad swipe as control+arrow key %d", *key);
+  sendControlShortcut(*key);
+}
+
+void OSXScreen::sendControlShortcut(CGKeyCode key)
+{
+  const auto heldFlags = CGEventSourceFlagsState(kCGEventSourceStateHIDSystemState);
+  const auto withControl = heldFlags | kCGEventFlagMaskControl;
+
+  const auto post = [this](CGKeyCode code, bool down, CGEventType type, CGEventFlags flags) {
+    CGEventRef synthetic = CGEventCreateKeyboardEvent(nullptr, code, down);
+    CGEventSetType(synthetic, type);
+    CGEventSetFlags(synthetic, flags);
+    onKey(synthetic);
+    CFRelease(synthetic);
+  };
+
+  post(kVK_Control, true, kCGEventFlagsChanged, withControl);
+  post(key, true, kCGEventKeyDown, withControl);
+  post(key, false, kCGEventKeyUp, withControl);
+  post(kVK_Control, false, kCGEventFlagsChanged, heldFlags);
+}
+
 // Quartz event tap support for the secondary display. This makes sure that we
 // will show the cursor if a local event comes in while deskflow has the cursor
 // off the screen.
@@ -1618,6 +1651,11 @@ CGEventRef OSXScreen::handleCGInputEvent(CGEventTapProxy proxy, CGEventType type
       break;
     }
 
+    if (type == kDockControlEventType && !screen->m_isOnScreen) {
+      // dropping it below keeps macOS from acting on the swipe locally
+      screen->onDockSwipe(event);
+      break;
+    }
     LOG_VERBOSE("unknown quartz event type: 0x%02x", type);
   }
 
